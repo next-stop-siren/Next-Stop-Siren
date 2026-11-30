@@ -9,6 +9,7 @@ import {
 } from './features/auth/googleLoginFailure'
 import Sidebar from './features/layout/Sidebar'
 import Welcome from './features/home/Welcome'
+import OperatorPage from './features/operator/OperatorPage'
 import MemberWorkspace from './features/member-chat/MemberWorkspace'
 import MemberChatMockPreview from './features/member-chat/MemberChatMockPreview'
 
@@ -144,11 +145,7 @@ function App() {
     return <MemberChatMockPreview />
   }
 
-  return (
-    <AuthProvider>
-      <AppShell />
-    </AuthProvider>
-  )
+  return <AuthProvider>{window.location.pathname === '/operator' ? <OperatorPage /> : <AppShell />}</AuthProvider>
 }
 
 export default App
