@@ -16,8 +16,8 @@ from app.api.cookies import set_auth_cookies
 from app.models.auth_identity import AuthIdentity
 from app.models.refresh_session import RefreshSession
 from app.models.user import User
-from app.repositories.auth_identities import find_google_identity
-from app.repositories.users import add_local_user
+from app.repositories.auth_identities import add_google_identity, find_google_identity
+from signup_helpers import seed_legacy_users
 from app.security.google_identity import VerifiedGoogleIdentity
 from app.security.session_values import create_csrf_token, create_refresh_digest
 from app.security.tokens import TokenIssueError
@@ -81,13 +81,16 @@ def test_first_and_repeat_login_store_independent_refresh_roots(committed_google
         assert counts(reader) == (1, 1, 2)
 
 
-def test_same_email_local_user_never_receives_google_session(committed_google_sessions, identity, auth_settings):
+def test_legacy_same_email_local_user_never_receives_google_session(committed_google_sessions, identity, auth_settings):
     with committed_google_sessions() as session:
-        local = add_local_user(session, identity.email, "fixture-local-hash")
-        local_id = local.id
+        local = User(email=identity.email, password_hash="fixture-local-hash")
+        google = User(email=identity.email, password_hash=None)
+        seed_legacy_users(session, local, google)
+        add_google_identity(session, google.id, identity.issuer, identity.subject)
+        local_id, google_id = local.id, google.id
         session.commit()
         result = create_google_login_session(identity, session, auth_settings)
-    assert int(result.user.id) != local_id
+    assert int(result.user.id) == google_id != local_id
     with committed_google_sessions() as reader:
         assert reader.scalar(select(RefreshSession.user_id)) == int(result.user.id)
         assert reader.get(User, local_id).password_hash == "fixture-local-hash"

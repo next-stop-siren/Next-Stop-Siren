@@ -78,7 +78,7 @@ def replace_transaction_cookie(flow, value):
 def test_first_and_repeat_callback_commit_before_cookies_and_keep_local_account_separate(callback_db, auth_settings):
     flow = callback_db
     with flow.sessions() as session:
-        local = add_local_user(session, "fixture@example.test", "fixture-local-hash")
+        local = add_local_user(session, "unrelated-local@example.test", "fixture-local-hash")
         local_id = local.id
         session.commit()
     user_ids, jtis = [], []

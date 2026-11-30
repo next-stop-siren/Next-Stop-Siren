@@ -44,3 +44,26 @@ def post_verified(client, body, *, headers):
         verified = verified_body(session, body)
         session.commit()
     return client.post("/api/auth/register", json=verified, headers=headers)
+
+
+def seed_legacy_users(session, *users):
+    """Represent pre-migration rows, then restore and verify the real guard before returning.
+
+    This fixture-only savepoint preserves explicit legacy same-email compatibility
+    cases. New-account tests must use the normal active guard instead.
+    """
+    from sqlalchemy import text
+    from app.email_schema import migrate_email_guard, require_email_guard
+    from app.models.user import User
+
+    with session.begin_nested():
+        connection = session.connection()
+        schema = connection.schema_for_object(User.metadata.tables["users"])
+        if schema is None:
+            schema = connection.scalar(text("SELECT current_schema()"))
+        quoted = connection.dialect.identifier_preparer.quote_schema(schema)
+        connection.exec_driver_sql(f"ALTER TABLE {quoted}.users DISABLE TRIGGER users_email_guard")
+        session.add_all(users)
+        session.flush()
+        migrate_email_guard(connection)
+        require_email_guard(session)
