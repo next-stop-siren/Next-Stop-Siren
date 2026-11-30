@@ -101,6 +101,11 @@ function Sidebar({ isAuthenticated, onHomeClick, onLoginClick, onLogoutClick, co
       </nav>
 
       <div className={styles.sidebarFooter}>
+        {isAuthenticated && (
+          <a href="/operator" target="_blank" rel="noopener noreferrer">
+            운영 상태 (새 탭)
+          </a>
+        )}
         {isAuthenticated ? (
           <button type="button" className={styles.loginButton} onClick={onLogoutClick}>
             로그아웃

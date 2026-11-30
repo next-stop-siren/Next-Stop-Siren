@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 # 연결·조회 시간 제한·풀 대기는 503, 다른 DB 오류는 원래 예외를 유지한다.
 DATABASE_UNAVAILABLE = (OperationalError, InterfaceError, PoolTimeoutError)
 ApiErrorCode = Literal[
+    "operator_forbidden",
     "local_email_exists",
     "csrf_failed",
     "refresh_race",
@@ -45,6 +46,7 @@ _CHAT_WAITS: frozenset[ApiErrorCode] = frozenset({"quota_exceeded", "attempt_too
 _REGISTRATION_WAITS: frozenset[ApiErrorCode] = frozenset({"registration_rate_limited", "registration_busy"})
 
 _API_ERRORS: dict[ApiErrorCode, tuple[int, str]] = {
+    "operator_forbidden": (403, "운영자 권한이 필요합니다."),
     "local_email_exists": (409, "이미 가입된 이메일입니다."),
     "csrf_failed": (403, "요청 출처 또는 CSRF 값을 확인해 주세요."),
     "refresh_race": (409, "다른 요청에서 인증 정보를 갱신했습니다. 잠시 후 다시 시도해 주세요."),

@@ -594,3 +594,11 @@ stateDiagram-v2
 | 4 | 2026-10-29 | #66에서 실행 문맥이 질문·완료 답변 쌍 순서(`Q1 → A1 → Q2 → A2`)로 구성되도록 고쳐, 서버 보장의 실행 시 문맥과 알려진 구현 차이를 해결된 상태로 갱신했다. 구현 `308fbba`. |
 | 5 | 2026-10-30 | #68: 실행 시 문맥에 PR 리뷰에서 승인된 16,000자 입력 길이 상한을 더하고, 실제 어댑터 `stream` 추가와 공개 mock 유지를 반영했다. API 형식·상태·오류 코드는 바뀌지 않았다. |
 | 6 | 2026-11-02 | #72: `/api/ready`가 DB `SELECT 1`에 더해 인증 설정·제품 스키마·대기열 실행기를 확인하도록 상태 확인 절을 추가했다. 200 본문과 `database_unavailable`은 유지하고 503에 `not_ready`·`checks`를 더했다. |
+
+## 운영자 상태 (OPS-067)
+
+`GET /api/operator/status`는 기존 access Bearer 인증 후 서버 runtime `OPS_OPERATOR_IDS`의 안정적인 회원 ID와 대조한다. 미인증은 401, 목록에 없거나 설정이 비었거나 잘못되면 `operator_forbidden` 403이다. 이메일·query·임의 역할 헤더로 권한을 부여하지 않는다. 허용 확인 전에는 readiness 조회나 monitor 파일 읽기를 수행하지 않는다. 응답은 `Cache-Control: no-store`, `Pragma: no-cache`다.
+
+200 응답 필드는 `checked_at`(Unix 초), `health: "ok"`(프로세스가 응답), `ready`(boolean), `checks`(기존 readiness의 database/auth/schema/worker 고정 상태), `monitor`다. 준비 미완료도 운영자가 볼 수 있도록 이 경로는 200이고 `ready:false`이며, 공개 `/api/ready`의 503 계약은 그대로다. DB 오류 상세·SQL·비밀값·raw journal은 반환하지 않는다.
+
+`monitor`는 `{status, data}`다. status는 `missing | invalid | empty | stale | fresh`이고 읽지 못하거나 없으면 data는 null이다. 유효한 data는 `schema_version:1`, `generated_at`, `observed_at`, `probe_result`, `consecutive_failures`, `active_incident`, `window_started_at`, `events`만 포함한다. 관측이 없으면 관측 필드는 null, events는 빈 배열이다. probe_result는 HTTP 상태 코드 고정 토큰 또는 TIMEOUT/NETWORK_OR_TLS_ERROR다. events는 `{at, kind:"incident"|"recovery"}`의 시각 오름차순 최대 100건이다. 내보내기 기준 최근 7일·최대 2,000행 관측 범위이며 journal 회전/관측 공백으로 완전성을 보장하지 않는다. 10분 지난 export 또는 관측은 stale이며 최신 상태로 해석하지 않는다. 시각은 관측 시각으로 실제 장애 시작/복구·알림 전송 보장이 아니다. producer·접근·보존 설정은 배포 문서를 따른다.
