@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app import readiness
-from app.api import chat, conversations, cookie_sessions, google_auth, me
+from app.api import chat, conversations, cookie_sessions, google_auth, me, operator
 from app.api.auth import router as auth_router
 from app.api.chat_events import ChatEvents
 from app.api.errors import register_error_handlers
@@ -90,7 +90,7 @@ def _worker_status(application: FastAPI) -> str:
 def ready(request: Request) -> dict[str, str] | JSONResponse:
     """DB·인증 설정·제품 스키마·대기열 실행기가 모두 준비돼야 준비 완료로 응답한다 (#72)."""
     application = request.app
-    result = readiness.evaluate(auth=_auth_status(application), worker=_worker_status(application))
+    result = application.state.readiness_check()
     readiness.log_change(application.state.last_readiness, result)
     application.state.last_readiness = result
     if result.ready:
@@ -144,6 +144,9 @@ def create_app(
     application.state.chat_worker = None
     application.state.chat_worker_issue = "not_started"
     application.state.last_readiness = None
+    application.state.readiness_check = lambda: readiness.evaluate(
+        auth=_auth_status(application), worker=_worker_status(application)
+    )
     register_error_handlers(application)
     application.add_middleware(RegistrationTraceMiddleware)
     application.add_middleware(
@@ -160,6 +163,7 @@ def create_app(
     application.include_router(cookie_sessions.router)
     application.include_router(google_auth.router)
     application.include_router(me.router)
+    application.include_router(operator.router)
     application.include_router(conversations.router)
     application.include_router(chat.router)
     return application

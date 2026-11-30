@@ -357,3 +357,35 @@ Nginx→backend→disposable PostgreSQL의 **13개 통합 항목**을 통과했�
 - 소유 label을 다시 확인한 해당 nonce project만 `down --volumes --remove-orphans`로 정리했다. 소유 container/volume/network 잔류0, 합성 env·private test certificate 삭제, 기존 resource inventory 보존을 확인했다. 받은 공개 이미지 cache는 지우지 않았다.
 
 한계: 로컬 Docker의 linux/amd64 실행(호스트의 emulation), mock·자체서명 TLS/loopback override 범위다. 실제 EC2/IAM/SSM·성능·비밀 교체 연습·Google·유료 AI·#75 backup restore·운영 rollback 실행 결과가 아니다. 원본 command/exit·manifest/image/DB identity·app readback·cleanup은 별도 검토 증거에 보관했다. 이 문서/PR은 #73 전체 종료나 실제 배포 승인을 자동으로 만들지 않는다.
+
+## 운영자 대시보드와 제한된 모니터 내보내기 (OPS-067)
+
+`/operator`는 실제 로그인 세션을 복구한 뒤 `GET /api/operator/status`를 조회한다. 회원 사이드바의 `운영 상태 (새 탭)` 링크로 열면 기존 채팅 탭의 입력·세션·기록을 유지한다. 일반 회원과 비회원에게 운영 자료를 보내지 않는다. 서버는 기존 서명 검증된 access JWT의 **안정적인 회원 ID**만 `OPS_OPERATOR_IDS`와 대조한다. 이메일, 요청 query/header의 역할, 브라우저 표시 여부는 권한 근거가 아니다. 기본값은 모두 거부한다. 허용 목록은 쉼표로 구분한 양의 십진 ID(공백 없이, 최대 100개, bigint 범위)이며 일부라도 잘못되면 전체 거부한다.
+
+운영자 활성화는 기존 제한된 서버 runtime env에 `OPS_OPERATOR_IDS=<확인한 회원 ID>`를 설정한 뒤 검토된 이미지로 backend를 재생성하는 절차다. ID는 기존 계정 관리 절차로 확인하고 예제에 실제 회원 정보는 적지 않는다. 해제하려면 ID를 제거하거나 값을 비운 뒤 backend를 재생성한다. 기존 JWT를 가지고 있어도 다음 요청부터 403이다. env 파일 수정만으로 실행 중 프로세스 환경은 바뀌지 않는다. 화면 링크는 권한 부여가 아니며 숨기는 것만으로 해제되지 않는다. 응답은 `Cache-Control: no-store`다. 기존 공개 `/api/health`, `/api/ready` 계약은 유지한다.
+
+대시보드의 API 프로세스 응답과 DB·인증·스키마·worker 준비 상태는 조회 시점의 실제 readiness evaluator를 사용한다. 모니터 이력은 별도 선택 사항이며 없으면 `missing`, 유효한 운영 관측이 없으면 `empty`, 읽기/형식/권한 검증 실패는 `invalid`, 내보내기 또는 마지막 관측이 10분 넘게 지연되면 `stale`로 표시한다. 정상 상태를 대신 만들어 넣지 않는다. 화면은 자동 폴링하지 않으며 1분 지난 조회임을 표시하고 수동 새로고침한다.
+
+### 선택적 호스트 producer와 읽기 전용 경로
+
+이 저장소는 배포를 수행하지 않는다. 아래는 기존 EC2 `nss-ready-alert76.service`가 설치된 호스트에서 별도 운영 검토 후 적용할 준비 절차다. 기존 monitor를 실행하거나 webhook/비밀 파일/monitor private state를 읽지 않는다. `deploy/export-operator-status.py`는 **고정 unit**의 `journalctl --output=json` MESSAGE에 있는 `scope=prod`, `last.result/at`, `consecutive_failures`, `active_incident`만 투영한다. 이는 실제 기존 monitor summary 형식이다. 알림 큐·전송 응답·식별자·본문·URL·회원 자료는 폐기한다. 앱은 journalctl 권한이나 Docker socket을 받지 않는다.
+
+호스트에 root 소유로 다음 파일을 설치한다. 이것은 기존 파일 삭제나 현재 서비스 변경을 포함하지 않는다.
+
+```sh
+sudo install -d -o root -g 10001 -m 0750 /var/lib/nss-operator
+sudo install -o root -g root -m 0644 backend/app/operator_status.py /usr/local/libexec/nss_operator_status.py
+sudo install -o root -g root -m 0755 deploy/export-operator-status.py /usr/local/libexec/nss-export-operator-status.py
+sudo install -o root -g root -m 0644 deploy/systemd/nss-operator-export.service deploy/systemd/nss-operator-export.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl start nss-operator-export.service
+sudo systemctl enable --now nss-operator-export.timer
+```
+
+root exporter만 고정 monitor unit journal을 읽는다. 서비스는 네트워크를 격리하고 비밀 디렉터리·monitor 상태·Docker socket 접근을 차단한다. 조회는 최근 7일/최대 2,000 journal 행/2 MiB/10초로 제한한다. 유효한 운영 관측만 시각순으로 정렬하여 관측된 장애 여부 전환 최대 100건을 기록한다. 첫 관측부터 장애이면 가짜 시작 사건을 만들지 않는다. 시각은 모니터 **관측 시각**이며 정확한 장애 시작·복구 시각이나 Discord 전송 확인이 아니다. journal 자체의 회전/행 상한/관측 공백 때문에 완전한 이력은 보장하지 않는다. 과거 journal이 없다면 향후 관측부터 쌓인다. `pending`, `head`, `confirmed_sent`는 전송 증거로 표시하지 않는다.
+
+산출물은 단일 `status.json`(root:10001, 0640), 디렉터리는 0750이며 앱 UID/GID 10001은 읽기만 한다. 임시 파일+fsync+원자적 교체로 쓰므로 개별 파일 대신 **디렉터리**를 bind해야 갱신이 보인다. journal 읽기·투영 실패 때 이전 파일을 보존하며 시간이 지나면 stale로 드러난다. 쓰기 실패는 service 실패로 드러나므로 파일 시각·권한도 확인한다. 성공 시마다 최근 7일/100건으로 덮어쓰며 별도 로그 사본을 축적하지 않는다. producer가 중단되면 마지막 파일은 자동 삭제되지 않으므로 stale 표기와 호스트 보존 정책으로 관리한다. 원본 journal의 보존 정책은 기존 호스트 설정을 따른다.
+
+제한된 backend runtime env에는 `OPS_STATUS_FILE=/run/nss-operator/status.json`을 넣는다. Compose 치환용 배포 env에는 `OPS_STATUS_DIRECTORY=/var/lib/nss-operator`를 넣고, 기존 검토된 명령에 `-f deploy/compose.yaml -f deploy/compose.operator.yaml`을 추가한다. base Compose만으로는 마운트하지 않는다. override는 존재하는 디렉터리를 read-only로 bind하며 자동 host path 생성은 금지한다. GID 10001 매핑과 호스트 directory/file 권한을 먼저 확인한다. 앱은 최대 128 KiB의 일반 파일만 읽고 symlink·다른 소유자·group/world 쓰기 가능·예상 밖 필드를 거부한다. 앱 컨테이너에 `/var/log/journal`, `/run/log/journal`, `/var/lib/nss-ready-alert76`, `/etc/next-stop-siren`, Docker socket을 절대 마운트하지 않는다.
+
+중단은 timer를 disable/stop하고 override/env를 제거한 검토된 backend 재생성으로 수행한다. 운영자 ID 해제와 producer 중단은 별개다. 기존 export 파일을 보존할지 제거할지는 운영 보존 정책으로 결정하며 이 변경은 자동 삭제하지 않는다. 이 기능에는 새 유료 서비스·외부 로그 stack·알림 webhook이 없다.

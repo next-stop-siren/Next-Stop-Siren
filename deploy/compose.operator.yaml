@@ -1,0 +1,10 @@
+# Opt-in: sanitized export only; never mount the journal, monitor state or Docker socket.
+services:
+  backend:
+    volumes:
+      - type: bind
+        source: ${OPS_STATUS_DIRECTORY:?Set the root-owned sanitized export directory}
+        target: /run/nss-operator
+        read_only: true
+        bind:
+          create_host_path: false
