@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import styles from './AuthModal.module.css'
-import { AuthApiError, googleLoginStartUrl } from './authApi'
+import { AuthApiError, googleLoginStartUrl, requestSignupEmail } from './authApi'
 import { useAuth } from './AuthContext'
 import { validateEmail, validatePassword } from './authValidation'
 import { type GoogleLoginFailureKind, googleLoginFailureCopy } from './googleLoginFailure'
@@ -21,6 +21,8 @@ const FOCUSABLE_SELECTOR =
 function AuthModal({ onClose, googleFailure = null, onGoogleFailureDismiss }: AuthModalProps) {
   const { login, register } = useAuth()
   const [mode, setMode] = useState<'login' | 'signup'>('login')
+  const [challengeEmail, setChallengeEmail] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
   const [formStatus, setFormStatus] = useState<FormStatus>('idle')
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   // 개발용 미리보기는 실제 callback 복귀와 구분해 표시하며 연동 완료의 근거가 아니다.
@@ -101,6 +103,8 @@ function AuthModal({ onClose, googleFailure = null, onGoogleFailureDismiss }: Au
   const switchMode = (nextMode: 'login' | 'signup') => {
     requestGenerationRef.current += 1
     setMode(nextMode)
+    setChallengeEmail(null)
+    setNotice(null)
     setFormStatus('idle')
     setErrorMessage(null)
   }
@@ -126,7 +130,7 @@ function AuthModal({ onClose, googleFailure = null, onGoogleFailureDismiss }: Au
     const password = String(formData.get('password') ?? '')
 
     const emailError = validateEmail(email)
-    const passwordError = validatePassword(password)
+    const passwordError = isLogin || challengeEmail !== null ? validatePassword(password) : null
     const clientError = emailError ?? passwordError
 
     if (clientError) {
@@ -145,8 +149,15 @@ function AuthModal({ onClose, googleFailure = null, onGoogleFailureDismiss }: Au
     try {
       if (isLogin) {
         await login(email.trim(), password)
+      } else if (challengeEmail === null) {
+        const result = await requestSignupEmail(email.trim())
+        if (!isCurrent()) return
+        setChallengeEmail(email.trim())
+        setNotice(result.message)
+        setFormStatus('idle')
+        return
       } else {
-        await register(email.trim(), password)
+        await register(challengeEmail, password, String(formData.get('verification_token') ?? '').trim())
       }
       if (!isCurrent()) return
       onCloseRef.current()
@@ -263,19 +274,65 @@ function AuthModal({ onClose, googleFailure = null, onGoogleFailureDismiss }: Au
                   placeholder="name@example.com"
                   autoComplete="email"
                   required
+                  readOnly={!isLogin && challengeEmail !== null}
                 />
               </label>
 
-              <label>
-                비밀번호
-                <input
-                  type="password"
-                  name="password"
-                  placeholder="비밀번호를 입력하세요"
-                  autoComplete={isLogin ? 'current-password' : 'new-password'}
-                  required
-                />
-              </label>
+              {!isLogin && challengeEmail !== null && (
+                <label>
+                  이메일 확인 코드
+                  <input name="verification_token" autoComplete="one-time-code" required />
+                </label>
+              )}
+
+              {(isLogin || challengeEmail !== null) && (
+                <label>
+                  비밀번호
+                  <input
+                    type="password"
+                    name="password"
+                    placeholder="비밀번호를 입력하세요"
+                    autoComplete={isLogin ? 'current-password' : 'new-password'}
+                    required
+                  />
+                </label>
+              )}
+
+              {notice && <p role="status">{notice}</p>}
+              {!isLogin && challengeEmail !== null && (
+                <>
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={async () => {
+                      setFormStatus('submitting')
+                      setErrorMessage(null)
+                      const generation = ++requestGenerationRef.current
+                      try {
+                        const result = await requestSignupEmail(challengeEmail)
+                        if (generation === requestGenerationRef.current) {
+                          setNotice(result.message)
+                          setFormStatus('idle')
+                        }
+                      } catch (error) {
+                        if (generation === requestGenerationRef.current) {
+                          setErrorMessage(
+                            error instanceof AuthApiError
+                              ? error.message
+                              : '메일을 보내지 못했습니다. 다시 시도해 주세요.',
+                          )
+                          setFormStatus('error')
+                        }
+                      }
+                    }}
+                  >
+                    확인 메일 다시 보내기
+                  </button>
+                  <button type="button" disabled={isSubmitting} onClick={() => switchMode('signup')}>
+                    이메일 변경
+                  </button>
+                </>
+              )}
 
               {errorMessage && (
                 <p className={styles.formError} role="alert">
@@ -284,7 +341,13 @@ function AuthModal({ onClose, googleFailure = null, onGoogleFailureDismiss }: Au
               )}
 
               <button type="submit" className={styles.authSubmit} disabled={isSubmitting}>
-                {isSubmitting ? '처리 중...' : isLogin ? '로그인' : '회원가입'}
+                {isSubmitting
+                  ? '처리 중...'
+                  : isLogin
+                    ? '로그인'
+                    : challengeEmail === null
+                      ? '확인 메일 보내기'
+                      : '확인하고 가입'}
               </button>
             </form>
           </>

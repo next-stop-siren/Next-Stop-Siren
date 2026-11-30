@@ -731,6 +731,7 @@ def e2e_auth_env():
     def key():
         return base64.b64encode(secrets.token_bytes(32)).decode("ascii")
     return {
+        "CHAT_PROVIDER": "mock",
         "AUTH_ENV": "development",
         "AUTH_ACCESS_KEY": key(),
         "AUTH_REFRESH_KEY": key(),
@@ -746,6 +747,9 @@ def e2e_auth_env():
     }
 
 
+from signup_test_mailbox import signup_mailbox
+
+
 def test_e2e():
     preflight(frontend=True, backend=True)
     def check(url):
@@ -753,8 +757,9 @@ def test_e2e():
         # Browser tests sign up and chat for real, so the test DB needs the application tables.
         initialize_test_schema(url)
         # The browser tests sign up and log in, so the API needs local-auth settings even where .env has none (CI).
-        api_env = {**command_env(), **e2e_auth_env(), "DATABASE_URL": url}
-        browser_env = command_env()
+        api_env = {**command_env(), **e2e_auth_env(), **mail_settings,
+                   "AUTH_REGISTER_LIMIT": "1000", "DATABASE_URL": url}
+        browser_env = {**command_env(), "E2E_SIGNUP_MAILBOX": mailbox}
         browser_env["PLAYWRIGHT_BROWSERS_PATH"] = str(ROOT / ".cache" / "playwright")
         children = []
         try:
@@ -769,7 +774,8 @@ def test_e2e():
         finally:
             for child in reversed(children):
                 stop_child(child)
-    with_test_database(check)
+    with signup_mailbox() as (mail_settings, mailbox):
+        with_test_database(check)
 
 
 def test_all():

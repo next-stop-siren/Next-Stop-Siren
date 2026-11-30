@@ -44,6 +44,12 @@ def bearer(token: str) -> dict[str, str]:
 
 
 def register(client, body):
+    from app.db import get_session_factory
+    from signup_helpers import verified_body
+
+    with get_session_factory()() as proof_session:
+        body = verified_body(proof_session, body)
+        proof_session.commit()
     response = client.post("/api/auth/register", json=body, headers=ORIGIN)
     assert response.status_code == 201
     return response

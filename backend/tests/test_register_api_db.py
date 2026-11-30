@@ -24,8 +24,14 @@ HEADERS = {"Origin": "http://127.0.0.1:5173"}
 
 
 @pytest.fixture
-def signup_body():
-    return {"email": f"api-{uuid4().hex}@example.test", "password": "fixture-only-password"}
+def signup_body(orm_test_session):
+    from signup_helpers import verified_body
+
+    body = verified_body(
+        orm_test_session, {"email": f"api-{uuid4().hex}@example.test", "password": "fixture-only-password"}
+    )
+    orm_test_session.commit()
+    return body
 
 
 @pytest.fixture
@@ -67,8 +73,8 @@ def test_http_duplicate_does_not_replace_existing_cookies_or_create_session(db_c
     sessions_before = orm_test_session.scalar(select(func.count()).select_from(RefreshSession))
     duplicate = {**signup_body, "email": f" {signup_body['email'].upper()} "}
     response = db_client.post(PATH, json=duplicate, headers=HEADERS)
-    assert response.status_code == 409
-    assert response.json()["error"]["code"] == "local_email_exists"
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "email_verification_invalid"
     assert "set-cookie" not in response.headers
     assert db_client.cookies["refresh_token"] == first.cookies["refresh_token"]
     assert orm_test_session.scalar(select(func.count()).select_from(RefreshSession)) == sessions_before

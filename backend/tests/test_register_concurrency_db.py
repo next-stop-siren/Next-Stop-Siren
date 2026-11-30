@@ -11,7 +11,6 @@ from sqlalchemy import func, select
 from app.main import create_app
 from app.models.refresh_session import RefreshSession
 from app.models.user import User
-from app.repositories.users import find_local_user_by_email
 from app.security.session_values import create_refresh_digest
 from app.security.settings import RegistrationLimitSettings
 
@@ -22,35 +21,34 @@ def test_concurrent_case_variant_signups_commit_one_user_and_one_session(committ
     # DB 유일 제약 경합 검사는 설정으로 두 요청을 허용한다. 기본 상한 1 검사는 별도 수행한다.
     application = create_app(auth_settings, registration_limit_settings=RegistrationLimitSettings(max_concurrent=2))
     email = f"race-{uuid4().hex}@example.test"
+    from signup_helpers import verified_body
+
+    with committed_signup_sessions() as session:
+        verified = verified_body(session, {"email": email, "password": "fixture-only-password"})
+        session.commit()
     precheck = Barrier(2)
 
-    def synchronized_precheck(session, candidate):
-        found = find_local_user_by_email(session, candidate)
-        # 두 요청 모두 중복 조회를 마친 뒤 삽입을 시작한다.
-        precheck.wait(timeout=10)
-        return found
-
     def signup(candidate):
+        precheck.wait(timeout=10)
         with TestClient(application, base_url="http://127.0.0.1:8000") as client:
             return client.post(
                 "/api/auth/register",
-                json={"email": candidate, "password": "fixture-only-password"},
+                json={**verified, "email": candidate},
                 headers={"Origin": auth_settings.allowed_origins[0]},
             )
 
     # 실제 요청용 세션 생성·종료 경로도 함께 검증한다.
     with (
         patch("app.db._session_factory", committed_signup_sessions),
-        patch("app.services.registration.find_local_user_by_email", synchronized_precheck),
         ThreadPoolExecutor(max_workers=2) as workers,
     ):
         futures = [workers.submit(signup, candidate) for candidate in (email, email.upper())]
         responses = [future.result(timeout=20) for future in futures]
 
-    assert sorted(response.status_code for response in responses) == [201, 409]
+    assert sorted(response.status_code for response in responses) == [201, 400]
     success = next(response for response in responses if response.status_code == 201)
-    duplicate = next(response for response in responses if response.status_code == 409)
-    assert duplicate.json()["error"]["code"] == "local_email_exists"
+    duplicate = next(response for response in responses if response.status_code == 400)
+    assert duplicate.json()["error"]["code"] == "email_verification_invalid"
     assert "set-cookie" not in duplicate.headers and "access_token" not in duplicate.text
     with committed_signup_sessions() as reader:
         # 별도 연결에서도 두 행이 보이면 커밋이 완료된 것이다.

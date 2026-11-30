@@ -1,12 +1,12 @@
 # 데이터베이스 설계
 
-**Rev 4 · 2026-11-07 (KST)** · 코드 기준: [`308fbba`](https://github.com/next-stop-siren/Next-Stop-Siren/tree/308fbba83acce02adfd19449b0740d4a99bf9c19)
+**Rev 5 · 2026-12-01 (KST), B71-OBS-064** · 코드 기준: `aea1bf13` + B71-OBS-064
 
 변경 근거: [PR #57](https://github.com/next-stop-siren/Next-Stop-Siren/pull/57) · [PR #59](https://github.com/next-stop-siren/Next-Stop-Siren/pull/59) · [PR #62](https://github.com/next-stop-siren/Next-Stop-Siren/pull/62) · [#66](https://github.com/next-stop-siren/Next-Stop-Siren/issues/66) · [#75](https://github.com/next-stop-siren/Next-Stop-Siren/issues/75). Rev는 이 문서의 계약·상태·범위 변경을 추적한다. 유지 규칙은 [협업 흐름](../03-development/workflow.md#문서-rev와-변경-이력)을 따른다.
 
-현재 등록 모델은 **10개**다. 인증·대화 기반 5개, 한도 2개, 대기열 3개가 `app.models.register_models()`에 등록됐고 PR #62에서 API와 연결됐다. 아래 기반 테이블 그림과 상세 뒤에 한도·대기열 모델을 설명한다. 모델 등록은 실제 DB 생성·기존 스키마 변경·운영 데이터 복원 검증 완료를 뜻하지 않는다.
+현재 등록 모델은 **12개**다. 기존 10개에 이메일 점유·확인 대기 테이블 2개를 추가했다. 인증·대화 기반 5개, 한도 2개, 대기열 3개가 `app.models.register_models()`에 등록됐고 PR #62에서 API와 연결됐다. 아래 기반 테이블 그림과 상세 뒤에 한도·대기열 모델을 설명한다. 모델 등록은 실제 DB 생성·기존 스키마 변경·운영 데이터 복원 검증 완료를 뜻하지 않는다.
 
-PostgreSQL 17과 SQLAlchemy 2.x ORM을 사용한다. `db-init`·`db-init-test`의 `create_all()`은 누락 테이블만 생성하고 기존 스키마를 바꾸지 않는다. [DDL 참고안](database-reference.sql)은 대기열 도입 전 기반 제약 참고 자료이며 10개 현재 모델의 완전한 실행 DDL이 아니다. 현재 계약은 [API](api.md), 정책 의도는 [회원 채팅 정책](chat-policy.md)을 따른다.
+PostgreSQL 17과 SQLAlchemy 2.x ORM을 사용한다. `db-init`·`db-init-test`는 누락 테이블 생성 뒤 이메일 점유를 채우고 users의 신규 삽입·이메일 변경 가드를 설치한다. 이제 기존 users에 트리거를 설치하므로 운영에서는 자동 시작 작업으로 실행하지 않고 아래 백업·검토된 명시적 마이그레이션 절차를 따른다. [DDL 참고안](database-reference.sql)은 대기열 도입 전 기반 제약 참고 자료이며 12개 현재 모델의 완전한 실행 DDL이 아니다. 현재 계약은 [API](api.md), 정책 의도는 [회원 채팅 정책](chat-policy.md)을 따른다.
 
 ```mermaid
 erDiagram
@@ -18,7 +18,7 @@ erDiagram
   messages o|--o{ messages : replies_to
 ```
 
-각 테이블의 기본키 `id`는 `bigint GENERATED ALWAYS AS IDENTITY`이며 FK 컬럼도 `bigint`다. `users.id`가 인증과 채팅의 공통 사용자 ID다. Google과 이메일·비밀번호 계정은 이메일이 같아도 별도 `users` 행이며 자동 연결하지 않는다. Google 로그인 키는 **검증된** `(issuer, subject)`이고 이메일은 식별 키가 아니다.
+각 테이블의 기본키 `id`는 `bigint GENERATED ALWAYS AS IDENTITY`이며 FK 컬럼도 `bigint`다. `users.id`가 인증과 채팅의 공통 사용자 ID다. 기존 Google·로컬 중복 행은 별도 ID로 보존하고 자동 연결하지 않는다. 새 계정은 공급자 전체에서 `lower(email)` 점유를 확인해 중복을 금지한다. Google 로그인 키는 **검증된** `(issuer, subject)`이고 이메일은 식별 키가 아니다.
 
 DB의 `bigint`는 JavaScript 안전 정수 범위를 넘을 수 있다. [공통 API 형식](api.md)은 ID를 JSON 십진 문자열로 전송한다. 화면에서 숫자로 변환하지 않는다.
 
@@ -189,7 +189,7 @@ Rev 3까지의 되돌림 SQL(`DROP TABLE` 세 대기열 테이블)은 작업·�
 
 - [ ] 빈 전용 테스트 DB에 다섯 ORM 모델의 테이블·인덱스·제약이 생성된다.
 - [ ] 잘못된 FK와 중복 `request_key`·답변 시도·`retry_key`가 거부된다.
-- [ ] 같은 이메일의 로컬·Google 계정이 분리되고 Google은 검증된 `(issuer, subject)`로 식별된다.
+- [ ] 기존 중복 계정·이력은 보존되고 새 공급자 간 이메일 중복이 차단되며 Google은 검증된 `(issuer, subject)`로 식별된다.
 - [ ] 타인 대화의 읽기·쓰기가 거부된다.
 - [ ] 완료 답변만 재조회·문맥에 포함되고 실패·중단 답변은 문맥에서 빠진다.
 
@@ -203,3 +203,15 @@ Rev 3까지의 되돌림 SQL(`DROP TABLE` 세 대기열 테이블)은 작업·�
 | 2 | 2026-10-29 | #66에서 `context_before()` 정렬을 `COALESCE(reply_to_message_id, id), id`로 바꿔 문맥 쌍 순서 차이를 해결된 상태로 갱신했다. 스키마·인덱스 변경은 없다. 구현 `308fbba`. |
 | 3 | 2026-11-02 | #72: `/api/ready`의 읽기 전용 제품 테이블·컬럼 존재 검사와 그 한계(타입·제약 미비교, 버전 표 없음)를 추가했다. 스키마 변경은 없다. |
 | 4 | 2026-11-07 | #75: FK 적용을 백업·검증·비교를 강제하는 절차로 옮기고, 데이터를 지우는 `DROP TABLE` 되돌림을 FK 제약만 지우는 되돌림으로 바꿨다. 마이그레이션 도구는 도입하지 않았다. 스키마 변경은 없다. 구현은 #75 PR이다. |
+
+## 이메일 소유 확인 스키마·기존 DB 이행 (B71-OBS-064)
+
+- `email_claims(email_key text PRIMARY KEY)`는 모든 기존 `lower(users.email)`의 점유 집합이다. 같은 이메일의 과거 여러 사용자도 점유 한 행을 공유할 뿐 사용자 ID·신원을 병합하지 않는다. 신규 INSERT와 이메일 변경에 `users_email_guard` 트리거가 점유 행을 삽입하므로 유일 제약이 로컬·Google·직접 INSERT의 동시 경합을 막는다. 이메일을 바꾸어도 옛 점유는 자동 재사용하지 않는다.
+- `email_verifications`는 `email_key` PK, `token_digest`(nullable SHA-256 hex), `expires_at`, `sent_at`, `window_started`(timestamptz), `sends`, `attempts`(정수)다. 시도 0~5·전송 0~5, digest 형식과 만료 인덱스를 둔다. 비밀번호·원문 코드·사용자/세션은 없다. 제한 시간창이 지난 만료 행의 다음 메일 요청 시 정리 규칙은 [인증 기준](authentication.md)을 따른다.
+
+1. 기존 [데이터 보존·복구 절차](../../deploy/data-recovery.md)에 따라 변경 전 백업과 복원 확인을 준비하고 쓰기 프로세스를 중지한다. 새 복구 도구의 점검 집합은 12개이며 기존 10개 DB는 `needs_email_ownership_migration`으로 분류한다. 이전 백업은 기존 사용자·이력을 포함한 채 보존한다.
+2. 검토한 앱 환경에서 `cd backend` 후 `python scripts/migrate_email_ownership.py`로 읽기 점검한다. 출력은 중복 이메일 그룹 수·중복 로컬 그룹 수뿐이며 주소·해시·토큰·연결 정보가 없다. 중복 로컬 행까지 있는 DB는 자동 선택하지 않고 로그인 실패로 보호되므로 별도 복구 결정을 기록한다. 자동 삭제·메일 연결·비밀번호 변경은 하지 않는다.
+3. 승인된 스키마 변경 작업 안에서 `python scripts/migrate_email_ownership.py --apply`를 실행한다. 누락 테이블을 생성하고 users를 잠근 같은 트랜잭션에서 기존 점유를 채운 뒤 트리거를 설치한다. 반복 적용은 사용자·이력을 변경하지 않는다. 잠금·적용 실패는 롤백하고 안전한 종료 1로 중단한다.
+4. 신규 앱을 시작하기 전에 점검을 다시 하고 `/api/ready`의 schema와 기존 로그인·ID별 이력, 합성 신규 가입·동시 중복을 확인한다. 가드가 없으면 신규 로컬/Google 생성은 실패하며 기존 로그인은 마이그레이션 가드를 요구하지 않는다. 새 테이블 또는 트리거 누락은 readiness 실패다. SMTP 설정이 없으면 메일 요청만 503이며 기존 로그인은 유지된다.
+
+마이그레이션은 기존 사용자의 소유권을 소급 인증했다고 표시하지 않는다. 과거 중복 계정의 세션·Google subject·대화 FK는 그대로다. 복원한 과거 DB에도 신규 쓰기를 열기 전에 이 점검/이행을 적용한다. 앱 되돌림으로 구버전의 중복 생성 정책을 다시 허용하지 않도록 DB 가드는 유지하며 트리거·점유 테이블을 임의로 제거하지 않는다. 운영 DB·실제 메일·배포 적용은 이번 구현에서 실행하지 않았다.

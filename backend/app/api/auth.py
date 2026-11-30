@@ -22,7 +22,10 @@ from app.observability import (
     registration_compensation_failed,
     registration_saved,
 )
-from app.schemas.auth import LoginRequest, LoginResponse, RegisterRequest, RegisterResponse
+from app.schemas.auth import EmailVerificationRequest, LoginRequest, LoginResponse, RegisterRequest, RegisterResponse
+from app.integrations.signup_mail import MailUnavailable, SmtpSettings
+from app.email_schema import EmailGuardMissing
+from app.services.email_verification import VerificationInvalid, request_verification
 from app.schemas.errors import ErrorResponse
 from app.security.settings import AuthSettings, RegistrationLimitSettings
 from app.security.login_limits import LoginFailureLimiter
@@ -201,7 +204,7 @@ def login(
     status_code=201,
     response_model=RegisterResponse,
     dependencies=[Depends(require_allowed_origin), Depends(request_registration_limit_settings)],
-    responses={code: {"model": ErrorResponse} for code in (403, 409, 422, 429, 503)},
+    responses={code: {"model": ErrorResponse} for code in (400, 403, 409, 422, 429, 503)},
 )
 def register(
     body: RegisterRequest,
@@ -222,12 +225,41 @@ def register(
         raise ApiError("registration_busy", retry_after=exc.retry_after) from None
 
 
+@router.post(
+    "/register/email",
+    status_code=202,
+    dependencies=[Depends(require_allowed_origin), Depends(request_registration_limit_settings)],
+    responses={code: {"model": ErrorResponse} for code in (403, 422, 429, 503)},
+)
+def request_signup_email(
+    body: EmailVerificationRequest,
+    response: Response,
+    limiter: Annotated[RegistrationLimiter, Depends(request_registration_limiter)],
+    session: Annotated[Session, Depends(registration_session)],
+) -> dict[str, str]:
+    """Acknowledge delivery without disclosing existing accounts or returning proof."""
+    try:
+        with limiter.attempt():
+            request_verification(body.email, session, SmtpSettings.from_env())
+    except RegistrationRateLimited as exc:
+        raise ApiError("registration_rate_limited", retry_after=exc.retry_after) from None
+    except RegistrationBusy as exc:
+        raise ApiError("registration_busy", retry_after=exc.retry_after) from None
+    except (SQLAlchemyError, MailUnavailable, EmailGuardMissing):
+        session.rollback()
+        raise ApiError("temporarily_unavailable") from None
+    response.headers["Cache-Control"] = "no-store"
+    return {"message": "가입 가능한 주소라면 확인 메일을 보냈습니다. 10분 안에 코드를 입력해 주세요."}
+
+
 def _complete_registration(
     body: RegisterRequest, request: Request, response: Response, session: Session, settings: AuthSettings
 ) -> RegisterResponse:
     """저장 커밋이 성공한 뒤에만 토큰과 쿠키를 반환한다."""
     try:
         result = register_local_user(body, session, settings)
+    except VerificationInvalid:
+        raise ApiError("email_verification_invalid") from None
     except LocalEmailExists:
         raise ApiError("local_email_exists") from None
     except RegistrationUnavailable as exc:

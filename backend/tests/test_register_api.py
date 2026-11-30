@@ -462,3 +462,6 @@ def test_registration_openapi_includes_rate_limit(register_client):
     client, _, _ = register_client
     responses = client.get("/openapi.json").json()["paths"][PATH]["post"]["responses"]
     assert "429" in responses and "503" in responses
+    assert "400" in responses
+    email_responses = client.get("/openapi.json").json()["paths"]["/api/auth/register/email"]["post"]["responses"]
+    assert {"202", "403", "422", "429", "503"} <= set(email_responses)

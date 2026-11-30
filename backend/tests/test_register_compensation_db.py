@@ -16,15 +16,22 @@ from app.main import create_app
 from app.models.refresh_session import RefreshSession
 from app.models.user import User
 from app.schemas.auth import RegisterRequest
-from app.services.registration import register_local_user
+from signup_helpers import register_verified_user as register_local_user
 
 pytestmark = pytest.mark.db
 PATH = "/api/auth/register"
 
 
 @pytest.fixture
-def signup_body():
-    return {"email": f"compensation-{uuid4().hex}@example.test", "password": "fixture-only-password"}
+def signup_body(committed_signup_sessions):
+    from signup_helpers import verified_body
+
+    with committed_signup_sessions() as session:
+        body = verified_body(
+            session, {"email": f"compensation-{uuid4().hex}@example.test", "password": "fixture-only-password"}
+        )
+        session.commit()
+    return body
 
 
 def fail_cookie(response, refresh, settings):
@@ -175,7 +182,9 @@ def test_cancellation_preserves_existing_accounts(committed_signup_sessions, aut
         TestClient(create_app(auth_settings)) as client,
     ):
         response = client.post(PATH, json=signup_body, headers={"Origin": auth_settings.allowed_origins[0]})
-    assert_safe_failure(response, caplog, signup_body)
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "local_email_exists"
+    assert "set-cookie" not in response.headers
     with committed_signup_sessions() as reader:
         assert reader.scalar(select(func.count()).select_from(User)) == 2
         assert reader.scalar(select(func.count()).select_from(RefreshSession)) == 1

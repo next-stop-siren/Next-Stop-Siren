@@ -12,6 +12,8 @@ from app.services.quota import MemberQuota
 
 PRODUCT_TABLES = {
     "users",
+    "email_claims",
+    "email_verifications",
     "auth_identities",
     "refresh_sessions",
     "conversations",
@@ -24,7 +26,7 @@ PRODUCT_TABLES = {
 }
 
 
-def test_expected_columns_are_the_ten_product_tables_only():
+def test_expected_columns_are_the_twelve_product_tables_only():
     expected = readiness.expected_columns()
     # conftest registers a probe model on the same metadata; it is not a product table.
     assert set(expected) == PRODUCT_TABLES
@@ -127,3 +129,15 @@ def test_worker_whose_poll_thread_died_is_stopped():
     subject._loop.start()
     subject._loop.join()
     assert subject.status(stale_after=30) == "stopped"
+
+
+def test_missing_email_guard_prevents_readiness_even_when_columns_exist(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:pw@db:5432/app")
+    connection = MagicMock()
+    cursor = connection.__enter__.return_value.cursor.return_value.__enter__.return_value
+    cursor.fetchone.side_effect = [(1,), (0,)]
+    cursor.fetchall.return_value = [
+        (table, column) for table, wanted in readiness.expected_columns().items() for column in wanted
+    ]
+    with patch("app.readiness.psycopg.connect", return_value=connection):
+        assert readiness.check_database() == ("ok", "missing_email_guard", (), None)

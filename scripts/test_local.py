@@ -256,6 +256,11 @@ class LocalAutomationTest(unittest.TestCase):
             local.test_e2e()
         api_env = spawned[0]
         self.assertEqual(api_env["DATABASE_URL"], url)
+        self.assertEqual(api_env["SIGNUP_SMTP_HOST"], "127.0.0.1")
+        self.assertEqual(api_env["SIGNUP_SMTP_MODE"], "local")
+        self.assertEqual(api_env["SIGNUP_SMTP_PASSWORD"], "")
+        self.assertEqual(api_env["CHAT_PROVIDER"], "mock")
+        self.assertIn("E2E_SIGNUP_MAILBOX", spawned[1])
         keys = [api_env[name] for name in ("AUTH_ACCESS_KEY", "AUTH_REFRESH_KEY", "AUTH_REFRESH_DIGEST_KEY", "AUTH_CSRF_KEY")]
         self.assertEqual(len(set(keys)), 4)
         self.assertTrue(all(len(base64.b64decode(key, validate=True)) == 32 for key in keys))

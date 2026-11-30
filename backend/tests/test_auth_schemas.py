@@ -25,7 +25,7 @@ def test_credentials_request_preserves_fixture_input(
 ) -> None:
     input_key = "login_input" if request_model is LoginRequest else "register_input"
     request = request_model.model_validate(auth_user[input_key])
-    assert request.model_dump() == auth_user[input_key]
+    assert request.model_dump(exclude_defaults=True) == auth_user[input_key]
     assert request.password not in repr(request)
 
 
@@ -67,7 +67,7 @@ def test_credentials_request_preserves_unicode_and_whitespace(
     request_model: type[RegisterRequest] | type[LoginRequest],
 ) -> None:
     body = {"email": " a@example.test ", "password": "  e\u0301한글🔑 password  "}
-    assert request_model.model_validate(body).model_dump() == {**body, "email": "a@example.test"}
+    assert request_model.model_validate(body).model_dump(exclude_defaults=True) == {**body, "email": "a@example.test"}
 
 
 @pytest.mark.parametrize(

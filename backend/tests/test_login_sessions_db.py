@@ -23,7 +23,7 @@ from app.schemas.auth import LoginRequest, RegisterRequest
 from app.security.session_values import create_csrf_token, create_refresh_digest
 from app.security.tokens import TokenIssueError
 from app.services.login import LoginUnavailable, authenticate_local_user, cancel_login, create_login_session
-from app.services.registration import register_local_user
+from signup_helpers import register_verified_user as register_local_user
 
 pytestmark = pytest.mark.db
 PATH = "/api/auth/login"

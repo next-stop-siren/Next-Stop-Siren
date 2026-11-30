@@ -8,7 +8,8 @@ the authentication settings, the registered product tables and the chat job work
   created. Google settings are optional and not checked.
 - schema: every table and column of the registered product models exists in the
   current schema. Types, constraints and indexes are not compared, and there is no
-  schema version yet (#75 chooses the migration tool).
+  schema version yet (#75 chooses the migration tool). Email ownership also requires
+  the enabled users_email_guard trigger.
 - worker: this process's `ChatJobWorker` is polling. `CHAT_WORKER=off` is test-only,
   so a disabled worker is not ready.
 
@@ -112,6 +113,14 @@ def check_database() -> tuple[str, str, tuple[str, ...], SafeError | None]:
                     raise RuntimeError("Database readiness query returned an unexpected result")
             try:
                 found = read_columns(connection, list(expected))
+                if all(name in found for name in expected):
+                    with connection.cursor() as cursor:
+                        cursor.execute(
+                            "SELECT count(*) FROM pg_trigger WHERE tgrelid=to_regclass('users') "
+                            "AND tgname='users_email_guard' AND tgenabled='O' AND NOT tgisinternal"
+                        )
+                        if cursor.fetchone() != (1,):
+                            return OK, "missing_email_guard", (), None
             except psycopg.Error as error:
                 return OK, "unknown", (), SafeError.of(error)
     except (psycopg.Error, OSError, RuntimeError) as error:

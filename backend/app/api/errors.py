@@ -30,6 +30,7 @@ ApiErrorCode = Literal[
     "rate_limited",
     "registration_rate_limited",
     "registration_busy",
+    "email_verification_invalid",
     "request_key_conflict",
     "retry_not_allowed",
     "retry_not_latest",
@@ -54,6 +55,10 @@ _API_ERRORS: dict[ApiErrorCode, tuple[int, str]] = {
     "rate_limited": (429, "로그인 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요."),
     "registration_rate_limited": (429, "가입 요청이 많습니다. {retry_after}초 후 다시 시도해 주세요."),
     "registration_busy": (503, "다른 가입 요청을 처리하고 있습니다. {retry_after}초 후 다시 시도해 주세요."),
+    "email_verification_invalid": (
+        400,
+        "이메일 확인 코드가 없거나 만료되었습니다. 메일을 다시 요청하거나 이미 가입했다면 로그인해 주세요.",
+    ),
     "request_key_conflict": (409, "같은 요청 키로 다른 질문을 보낼 수 없습니다."),
     "retry_not_allowed": (409, "이 답변은 다시 시도할 수 없습니다. 대화 기록을 확인해 주세요."),
     "retry_not_latest": (409, "가장 최근 질문만 다시 시도할 수 있습니다. 새 질문으로 보내 주세요."),
@@ -74,6 +79,7 @@ _LOCATIONS = {"body", "path", "query", "header", "cookie"}
 _PUBLIC_FIELDS = {
     "email",
     "password",
+    "verification_token",
     "limit",
     "before_id",
     "after_id",

@@ -66,46 +66,44 @@ def test_repeat_login_uses_same_id_even_when_google_email_changes(committed_goog
         session.commit()
 
 
-@pytest.mark.parametrize("local_first", [True, False])
-def test_google_and_local_users_with_same_email_remain_separate(committed_google_sessions, identity, local_first):
+def test_google_cannot_create_new_same_email_local_or_unlinked_user(committed_google_sessions, identity):
     with committed_google_sessions() as session:
-        if local_first:
-            local = add_local_user(session, identity.email.upper(), "fixture-local-hash")
-        google = get_or_create_google_user(identity, session)
-        if not local_first:
-            local = add_local_user(session, identity.email.upper(), "fixture-local-hash")
-        assert local.id != google.user.id
-        assert local.password_hash == "fixture-local-hash" and google.user.password_hash is None
+        local = add_local_user(session, identity.email.upper(), "fixture-local-hash")
+        session.commit()
+        with pytest.raises(GoogleAccountUnavailable):
+            get_or_create_google_user(identity, session)
+        session.rollback()
+        assert counts(session) == (1, 0, 0)
         assert find_local_user_by_email(session, identity.email).id == local.id
-        assert find_google_identity(session, identity.issuer, identity.subject).user_id == google.user.id
-        assert counts(session) == (2, 1, 0)
-        session.commit()
 
 
-def test_same_email_different_subjects_get_different_users(committed_google_sessions, identity):
+def test_same_email_different_subjects_are_rejected(committed_google_sessions, identity):
     with committed_google_sessions() as session:
-        first = get_or_create_google_user(identity, session)
-        second = get_or_create_google_user(replace(identity, subject=uuid4().hex), session)
-        assert first.user.id != second.user.id
-        assert counts(session) == (2, 2, 0)
+        get_or_create_google_user(identity, session)
         session.commit()
+        with pytest.raises(GoogleAccountUnavailable):
+            get_or_create_google_user(replace(identity, subject=uuid4().hex), session)
+        session.rollback()
+        assert counts(session) == (1, 1, 0)
 
 
 def test_unlinked_user_with_same_email_is_not_adopted(committed_google_sessions, identity):
     with committed_google_sessions() as session:
         unlinked = User(email=identity.email, password_hash=None)
         session.add(unlinked)
-        session.flush()
-        result = get_or_create_google_user(identity, session)
-        assert result.user.id != unlinked.id and result.created is True
-        assert counts(session) == (2, 1, 0)
         session.commit()
+        with pytest.raises(GoogleAccountUnavailable):
+            get_or_create_google_user(identity, session)
+        session.rollback()
+        assert counts(session) == (1, 0, 0)
 
 
 def test_case_sensitive_subjects_are_distinct(committed_google_sessions, identity):
     with committed_google_sessions() as session:
         first = get_or_create_google_user(replace(identity, subject="CaseSensitive"), session)
-        second = get_or_create_google_user(replace(identity, subject="casesensitive"), session)
+        second = get_or_create_google_user(
+            replace(identity, subject="casesensitive", email="distinct@example.test"), session
+        )
         assert first.user.id != second.user.id
         session.commit()
 
@@ -227,6 +225,9 @@ def test_rolled_back_competitor_does_not_leave_user_or_steal_identity(committed_
     def resolve(role):
         with committed_google_sessions() as session:
             session.info["role"] = role
+            if role == "commit":
+                assert inserted.wait(timeout=10)
+                competitor_started.set()  # The new email claim blocks before identity insert.
             result = get_or_create_google_user(identity, session)
             user_id = result.user.id
             if role == "rollback":

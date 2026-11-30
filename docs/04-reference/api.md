@@ -99,7 +99,8 @@
 
 **로컬 계정과 현재 사용자**
 
-- `POST /api/auth/register`: JSON `email`, `password`와 `Origin`을 보낸다. 성공은 `201`, 공개 `user`, 메모리용 `access_token`, `expires_in: 900`, 본문의 `csrf_token`, refresh·CSRF `Set-Cookie`다. 실패는 입력 422, 로컬 이메일 중복 409, Origin 403, 접수량 초과 `429 registration_rate_limited`, 처리 자리 부족 `503 registration_busy`, 내부 처리·설정 실패 `503 temporarily_unavailable`이다. 가입 제한 응답은 [가입 제한](#가입-제한)을 따른다.
+- `POST /api/auth/register/email`: JSON `email`과 `Origin`으로 확인 메일을 요청한다(202, 계정·세션 없음).
+- `POST /api/auth/register`: JSON `email`, `verification_token`, 새 `password`와 `Origin`을 보낸다. 성공은 `201`, 공개 `user`, 메모리용 `access_token`, `expires_in: 900`, 본문의 `csrf_token`, refresh·CSRF `Set-Cookie`다. 실패는 확인 코드 없음·만료·재사용 400, 입력 422, 공급자 전체 이메일 점유 경합 409, Origin 403, 접수량 초과 `429 registration_rate_limited`, 처리 자리 부족 `503 registration_busy`, 내부 처리·설정 실패 `503 temporarily_unavailable`이다. 가입 제한 응답은 [가입 제한](#가입-제한)을 따른다.
 - `POST /api/auth/login`: 가입과 같은 JSON·`Origin`을 보낸다. 성공은 `200`과 같은 인증 본문·쿠키다. 실패는 동일한 로그인 실패 401, 실패 제한 429, Origin 403이다.
 - `GET /api/me`: `Authorization: Bearer <access>`를 보낸다. 성공은 `200`과 공개 `user`, access 검증 실패는 401이다.
 
@@ -147,16 +148,17 @@ code 교환 단계의 invalid_grant·access_denied와 재사용 code는 invalid_
 
 ### 로컬 계정 입력과 성공 본문
 
-로컬 이메일은 앞뒤 공백 제거, 유효한 형식과 최대 320자이며 로컬 계정에서만 `lower(email)`로 중복 판정한다. 비밀번호는 정규화 없이 Unicode 코드 포인트 12~128자와 UTF-8 1024바이트 이하를 모두 만족해야 한다. 두 값 모두 필수 문자열이다. 가입 중복의 `409` 코드는 `local_email_exists`이며 Google과 이메일이 같아도 중복이 아니다. 미인증 이메일은 소유 증명이 아니다.
+가입은 `POST /api/auth/register/email`에 `{"email":"a@example.test"}`를 보내 먼저 메일을 요청한다. 정확한 허용 Origin이 필요하고 비밀번호를 받지 않는다. 202는 계정 유무를 밝히지 않는 고정 안내이며 사용자·토큰·쿠키를 발급하지 않는다. SMTP 실패는 503, 주소별 60초 간격·시간당 5회와 서버 전체 가입 제한은 429/503 및 Retry-After다.
 
-`POST /api/auth/register` 요청 예시 (`/login`도 같은 입력):
+메일의 일회용 확인 코드(10분 유효)를 붙여넣고 본인이 정한 새 비밀번호를 최종 요청으로 보낸다. 코드·비밀번호는 URL에 넣지 않는다. 이메일은 공백 제거·형식·320자 상한을 검증하고 모든 계정에서 DB `lower(email)`로 새 가입의 중복을 막는다. Google 이메일도 점유로 취급하며 자동 연결하지 않는다. 기존 계정은 ID별로 보존한다. 새 비밀번호는 정규화 없이 Unicode 12~128자·UTF-8 1024바이트 이하다.
+
+`POST /api/auth/register` 최종 요청:
 
 ```json
-{
-  "email": "a@example.test",
-  "password": "fixture-only-password"
-}
+{"email":"a@example.test","verification_token":"메일로 받은 일회용 코드","password":"본인이 정한 새 비밀번호"}
 ```
+
+없음·틀림·만료·이미 사용된 코드는 `400 email_verification_invalid`이며 사용자/세션/쿠키를 만들지 않는다. 형식 오류는 422다. 유효한 증명 뒤 다른 계정이 먼저 점유한 경합은 `409 local_email_exists`다. 새 Google subject와 기존 이메일의 충돌은 기존 Google 안전 실패 복귀로 처리하며 새 계정·자동 연결은 없다. `/login`은 기존 이메일·비밀번호 두 필드만 보내며 확인 코드가 필요 없다.
 
 가입·로그인 성공 본문 예시 (가입 201, 로그인 200):
 
@@ -182,7 +184,7 @@ code 교환 단계의 invalid_grant·access_denied와 재사용 code는 invalid_
 
 ### 가입 제한
 
-`POST /api/auth/register`는 Origin·입력 검사 후 해시 시작 전에 서버 전체 접수량과 처리 자리를 함께 확인한다.
+`POST /api/auth/register/email`과 `/api/auth/register`는 가입 접수 제한을 공유하며 Origin·입력 검사 후 해시 시작 전에 서버 전체 접수량과 처리 자리를 함께 확인한다.
 승인 기본값은 최근 600초에 10건, 가입 전체 처리 동시 1건이며 대기열은 없다.
 설정과 운영 전제는 [인증 기준의 가입 접수와 해시 제한](authentication.md#가입-접수와-해시-제한)을 따른다.
 

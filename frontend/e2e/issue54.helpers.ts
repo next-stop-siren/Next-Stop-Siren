@@ -1,3 +1,4 @@
+import { signupWithMail } from './signup-mail.helpers'
 import { chooseMemberChat } from './member-home.helpers'
 import { appendFileSync, existsSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
@@ -73,10 +74,7 @@ export function configureProvider(question: string, outcomes: ProviderOutcome[])
 
 export async function signUp(page: Page, name: string) {
   const email = `issue54-${name}-${Date.now()}-${randomBytes(3).toString('hex')}@example.com`
-  const response = await page.request.post(`${ORIGIN}/api/auth/register`, {
-    headers: { Origin: ORIGIN },
-    data: { email, password: PASSWORD },
-  })
+  const response = await signupWithMail(page, ORIGIN, email, PASSWORD)
   expect(response.status()).toBe(201)
   return email
 }

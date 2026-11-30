@@ -21,6 +21,8 @@ from app.models.quota import ChatQuota, QuotaReservation
 from app.services import chat_queue, quota
 from test_auth_chat_db import BASE_URL, ORIGIN, bearer, create_conversation, register_and_login
 
+from signup_helpers import post_verified
+
 pytestmark = pytest.mark.db
 MODELS = (Conversation, Message, ChatQuota, QuotaReservation, ChatQueueMember, ChatJob, ConversationHold)
 LEDGER = quota.MemberQuota()
@@ -55,9 +57,9 @@ def members(boundary_database, google_callback_flow, request):
         login_a["user"] = me.json()["user"]
 
     with TestClient(flow.app, base_url=BASE_URL, client=("192.0.2.2", 123)) as second:
-        # In the Google case these accounts have the same email, but distinct identities.
-        credentials = {"email": "fixture@example.test", "password": "fixture-local-password"}
-        assert second.post("/api/auth/register", json=credentials, headers=ORIGIN).status_code == 201
+        # New accounts must use distinct emails; legacy duplicates are covered by migration tests.
+        credentials = {"email": "second-member@example.test", "password": "fixture-local-password"}
+        assert post_verified(second, credentials, headers=ORIGIN).status_code == 201
         logged_in = second.post("/api/auth/login", json=credentials, headers=ORIGIN)
         assert logged_in.status_code == 200
         login_b = logged_in.json()
