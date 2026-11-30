@@ -1,6 +1,6 @@
 # Next-Stop-Siren
 
-Next-Stop-Siren은 교통법 질문을 위한 챗봇 프로젝트다. 일반 앱은 무료 모의 답변을 사용한다. 요청·응답의 단일 계약은 [API 기준](docs/04-reference/api.md), 정책의 의도와 구현 경계는 [회원 채팅 정책](docs/04-reference/chat-policy.md)에 있다.
+Next-Stop-Siren은 대한민국 교통법이 궁금한 사람이 자연어로 질문하고 본인의 대화 기록을 다시 확인하는 챗봇 프로젝트다. 현재 기본 답변은 무료 mock이며 실제 AI의 정확성·최신 법령 검증을 완료했다는 뜻은 아니다. [대상 사용자·제공 가치·검증 범위](docs/01-start/service-scope.md), [실제 요청 경로·기술 선택과 설계 Q&A](docs/01-start/stack.md)를 먼저 읽고, 요청·응답은 [API 기준](docs/04-reference/api.md)을 따른다.
 
 ## 현재 운영 상태 (2026-11-25)
 
