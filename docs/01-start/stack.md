@@ -1,6 +1,6 @@
 # 기술 구성과 실행 경계
 
-**Rev 1 · 2026-11-30 (KST)** · 코드 대조 기준: [`aea1bf13`](https://github.com/next-stop-siren/Next-Stop-Siren/tree/aea1bf13fc0f58b41406ea4b4367c83b38bf0e40) · B71-DOC-032
+**Rev 2 · 2026-12-02 (KST)** · 코드 대조 기준: [`4c0ba560`](https://github.com/next-stop-siren/Next-Stop-Siren/tree/4c0ba560ab14df8db69dd97ff8f43bb86aeaf606) · B71-DOC-032 후속 정합성 수정
 
 [서비스 범위와 가치](service-scope.md)를 실제 코드와 연결해 읽는 안내다. 아래 선택 이유는 현재 기능·운영 규모에 대한 설계 설명이며 프레임워크 비교 벤치마크나 미래 수용량을 입증한 결과가 아니다. HTTP 계약은 [API](../04-reference/api.md), 저장 구조는 [DB 설계](../04-reference/database.md)가 기준이다.
 
@@ -67,11 +67,11 @@ flowchart LR
 
 ## 개발과 초기 DB
 
-로컬은 Vite/Uvicorn을 호스트에서 실행하고 루트 Compose의 분리된 개발·테스트 PostgreSQL을 쓴다. [환경](environment.md)·[온보딩](onboarding.md)에 고정 도구와 테스트 DB 보호를 정리했다. `setup` → 인증 설정 → `db-init` → `dev` 순서이며, `create_all()`은 등록 모델 10개의 누락 테이블만 생성한다. 기존 스키마의 컬럼·제약 변경은 [데이터 보존·복구 절차](../../deploy/data-recovery.md)를 따른다. [DDL 참고안](../04-reference/database-reference.sql)은 10개 현재 모델의 완전한 실행 DDL이 아니다.
+로컬은 Vite/Uvicorn을 호스트에서 실행하고 루트 Compose의 분리된 개발·테스트 PostgreSQL을 쓴다. [환경](environment.md)·[온보딩](onboarding.md)에 고정 도구와 테스트 DB 보호를 정리했다. `setup` → 인증 설정 → `db-init` → `dev` 순서이며, `create_all()` 자체는 등록 모델 12개의 누락 테이블만 생성한다. 현재 `db-init`·`db-init-test`는 이어서 같은 트랜잭션에서 기존 `lower(users.email)` 점유를 채우고 `users_email_guard` 트리거를 설치한다. 이메일 점유·확인 대기 2개를 포함한 구성과 기존 사용자·신원·세션·대화 이력을 보존하는 명시적 이행은 [DB 기준](../04-reference/database.md#이메일-소유-확인-스키마기존-db-이행-b71-obs-064)을 따른다. 운영/기존 DB에서 자동 시작 작업으로 초기화를 실행하지 않으며 변경 전 백업·쓰기 중지·승인된 적용/재점검이 필요하다. 그 밖의 기존 스키마 컬럼·제약 변경은 [데이터 보존·복구 절차](../../deploy/data-recovery.md)를 따른다. [DDL 참고안](../04-reference/database-reference.sql)은 12개 현재 모델의 완전한 실행 DDL이 아니다.
 
 ## 선택한 배포 구성
 
-[`deploy/compose.yaml`](../../deploy/compose.yaml)은 Nginx만 80/443을 공개하고 backend는 proxy/database 네트워크, DB는 내부 database 네트워크에 연결한다. PostgreSQL 볼륨은 영속 저장소이며 별도 백업을 대신하지 않는다. 수동 Actions·GHCR digest·OIDC/SSM 배포, source별 gate/readiness·실패 중단·수동 복구는 [운영 지침](../../deploy/README.md)과 [Actions 절차](../../deploy/actions/README.md)를 따른다. `/api/ready`는 DB·앱 인증/가입 설정·제품 테이블/컬럼·worker를 읽기 전용으로 검사하며 실제 Google/AI·로그인/채팅 전체 성공 검사가 아니다.
+[`deploy/compose.yaml`](../../deploy/compose.yaml)은 Nginx만 80/443을 공개하고 backend는 proxy/database 네트워크, DB는 내부 database 네트워크에 연결한다. PostgreSQL 볼륨은 영속 저장소이며 별도 백업을 대신하지 않는다. 수동 Actions·GHCR digest·OIDC/SSM 배포, source별 gate/readiness·실패 중단·수동 복구는 [운영 지침](../../deploy/README.md)과 [Actions 절차](../../deploy/actions/README.md)를 따른다. `/api/ready`는 DB·앱 인증/가입 설정·제품 테이블/컬럼·활성 이메일 가드 트리거·worker를 읽기 전용으로 검사하며 실제 Google/AI·로그인/채팅 전체 성공 검사가 아니다.
 
 단일 호스트 장애·메모리 기반 구독/요청 제한·재시작 초기화와 worker 종료 대기는 남는 운영 제약이다. 준비·시험 배포·운영 보고와 독립 검증, 최신 main·배포 workflow·실제 이미지 source를 구별한다. 날짜가 있는 기존 [운영 인계](../../deploy/README.md#현재-운영-인계-2026-11-25-kst)의 미실행 항목을 이번 문서에서 완료로 바꾸지 않는다.
 
@@ -80,3 +80,4 @@ flowchart LR
 | Rev | 일자 (KST) | 변경과 근거 |
 | --- | --- | --- |
 | 1 | 2026-11-30 | B71-DOC-032. 기존 기술 구성 문서에 실제 접수/DB/worker/구독 흐름도, 선택 근거와 제약, 설계 Q&A를 정리했다. 코드 `aea1bf13`과 기존 #76 기록을 대조했으며 최초 문서 Rev를 기록한다. |
+| 2 | 2026-12-02 | `4c0ba560`과 대조해 등록 모델 12개와 `db-init`의 누락 테이블 생성 후 이메일 점유/트리거 설치, 기존 DB 이행·readiness 경계를 정정했다. 과거 Rev와 요청 흐름도는 유지했다. |
