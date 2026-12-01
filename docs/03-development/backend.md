@@ -79,3 +79,7 @@ API 요청·응답 형식에는 메서드·경로, 인증 필요 여부, 요청�
 API 탐색은 FastAPI가 제공하는 Swagger UI를 기본으로 하고 Postman은 선택 도구로 쓴다.
 
 초기 빈 개발·테스트 DB는 `./local.sh db-init`·`./local.sh db-init-test` (Windows는 `.\local.ps1`)에서 ORM 메타데이터의 `create_all()`로 만든다. 현재 등록된 모델은 인증·대화 5개, #15 한도 2개와 #53에서 API에 연결한 #52 대기열 3개, 모두 10개 테이블이며 출력 수는 신규 생성 수가 아니라 등록 수다. 전체 설치 뒤 인증 키 설정 → `db-init` → `dev` → 실제 API 확인 순서는 [온보딩](../01-start/onboarding.md)을 따른다. 상태 확인 경로는 인증 설정·스키마 완성을 검사하지 않는다. `create_all()`은 기존 스키마를 바꾸지 않으므로 이후 변경은 적용·복구와 기존 데이터 영향을 검토한 명시적 절차를 먼저 정한다. 공유 DB를 직접 수동 변경하지 않는다.
+
+## 공개 스키마 위치와 호환성
+
+Pydantic 공개 입력·출력은 `app/schemas/auth.py`(인증), `chat.py`(대화·작업·한도·구독), `errors.py`(공통 오류)에서 정의한다. 신규 앱 코드는 `app.schemas.chat`을 import한다. 이전 `app.api.schemas`는 기존 import 소비자를 위한 명시적 재수출만 하며 모델을 다시 정의하지 않는다. 오류 필드는 `errors.py`에 한 번 정의하고 실제 응답 검증은 엄격한 `ErrorResponse`를 쓴다. 과거 채팅 OpenAPI의 필수 fields·추가 필드 허용 및 `ErrorBody`/qualified ErrorDetail 참조는 같은 필드에서 파생한 호환 뷰로 보존한다. 이 뷰를 새 실행 시 검증 모델로 사용하지 않는다. 스키마 위치 정리만으로 payload·검증 규칙·공개 OpenAPI 이름을 변경하지 않는다.

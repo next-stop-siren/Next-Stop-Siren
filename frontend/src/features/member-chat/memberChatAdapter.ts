@@ -1,6 +1,6 @@
 import type { ApiConversation, ApiMessage } from './memberChatApiTypes'
 
-import type { MemberChatConversation, MemberChatMessage } from './memberChatMock'
+import type { MemberChatConversation, MemberChatMessage } from './chatContracts'
 
 /**
  * 실제 API의 답변 메시지 상태를 화면의 작업 상태로 변환한다.

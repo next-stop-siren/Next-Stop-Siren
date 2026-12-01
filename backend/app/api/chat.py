@@ -18,7 +18,7 @@ from app.api.auth import current_access, current_user_id
 from app.api.chat_events import PING_SECONDS, ChatEvents, Closed, Opened
 from app.api.chat_payloads import item_out, job_out, limits_out
 from app.api.errors import ApiError, not_found
-from app.api.schemas import Canceled, DecimalId, EmptyBody, ErrorBody, JobItem, JobPage, LimitsOut
+from app.schemas.chat import Canceled, DecimalId, EmptyBody, ErrorBody, JobItem, JobPage, LimitsOut
 from app.db import get_session, get_session_factory
 from app.repositories import chat_jobs as job_repository
 from app.repositories import conversations as conversation_repository

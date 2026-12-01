@@ -1,5 +1,5 @@
 import type { ConnectionStatus } from './chatEventsReducer'
-import type { ChatJobState } from './memberChatMock'
+import type { ChatJobState } from './chatContracts'
 
 /** 작업 상태 문구. 기준: docs/04-reference/chat-queue-api-draft.md "상태별 화면 동작" */
 export const jobStateLabels: Record<ChatJobState, string> = {

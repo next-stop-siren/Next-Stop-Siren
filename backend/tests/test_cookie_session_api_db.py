@@ -19,7 +19,7 @@ from app.security.session_values import create_csrf_token
 from app.security.tokens import verify_access_token
 from app.services.refresh import rotate_refresh_session
 from cookie_session_helpers import seed_auth_cookies
-from test_refresh_rotation_db import snapshot, stored as stored
+from refresh_db_helpers import snapshot, stored as stored
 
 pytestmark = pytest.mark.db
 MODULE = "app.api.cookie_sessions"

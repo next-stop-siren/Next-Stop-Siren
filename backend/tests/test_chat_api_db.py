@@ -15,20 +15,22 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import func, select, update
-from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy.schema import CreateSchema, DropSchema
+from sqlalchemy.orm import Session
 
-from app.db import create_db_engine, get_session
+from app.db import get_session
 from app.main import app
-from app.models.chat_job import ChatJob, ChatQueueMember, ConversationHold
+from app.models.chat_job import ChatJob, ConversationHold
 from app.models.conversation import Conversation, Message
 from app.models.quota import ChatQuota, QuotaReservation
 from app.models.user import User
 from app.repositories import chat_jobs as job_repository
 from app.services import chat, chat_queue, chat_views, quota
 from app.services.chat_queue import PROVIDER_FAILED, Outcome
-from db_guard import guarded_live_url
-from test_conversations_api import call, error_of, sign_in
+from conversation_api_helpers import call, error_of, sign_in
+
+from chat_db_helpers import (
+    committed_sessions as committed_sessions,
+)
 
 pytestmark = pytest.mark.db
 
@@ -572,28 +574,6 @@ def test_a_pending_answer_left_without_a_job_does_not_block_the_next_start(sessi
     # Its same-key resend returns the stored pair without a job.
     legacy = call("POST", f"/api/conversations/{seeded.a}/messages", json={"content": "옛 질문", "request_key": "old"})
     assert legacy.status_code == 200 and legacy.json()["job"] is None
-
-
-@pytest.fixture
-def committed_sessions():
-    engine = create_db_engine(guarded_live_url())
-    schema = f"chat_api_test_{uuid4().hex}"
-    scoped = engine.execution_options(schema_translate_map={None: schema})
-    models = (User, Conversation, Message, ChatQuota, QuotaReservation, ChatQueueMember, ChatJob, ConversationHold)
-    created = False
-    try:
-        with engine.begin() as connection:
-            connection.execute(CreateSchema(schema))
-        created = True
-        User.metadata.create_all(scoped, tables=[model.__table__ for model in models])
-        yield sessionmaker(bind=scoped, autoflush=False, expire_on_commit=False)
-    finally:
-        try:
-            if created:
-                with engine.begin() as connection:
-                    connection.execute(DropSchema(schema, cascade=True))
-        finally:
-            engine.dispose()
 
 
 def race(first, second):

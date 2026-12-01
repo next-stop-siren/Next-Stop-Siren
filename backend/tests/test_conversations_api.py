@@ -8,7 +8,6 @@ authentication fixtures, and a test injects an already verified user ID. No test
 here performs a login or verifies a token.
 """
 
-import asyncio
 import logging
 import re
 from datetime import datetime, timedelta, timezone
@@ -19,10 +18,17 @@ import pytest
 from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
-from app.api.auth import current_user_id
 from app.db import get_session
 from app.main import app
 from app.repositories import conversations as repository
+
+from conversation_api_helpers import (
+    call,
+    error_of,
+    ids,
+    message,
+    sign_in,
+)
 
 # Larger than JavaScript's largest safe integer, so it must survive as a string.
 BIG_ID = 9007199254740993
@@ -35,20 +41,6 @@ def at(minute: int) -> datetime:
 
 def conversation(conversation_id: int, user_id: int, created: datetime, updated: datetime) -> SimpleNamespace:
     return SimpleNamespace(id=conversation_id, user_id=user_id, created_at=created, updated_at=updated)
-
-
-def message(message_id: int, role: str, status: str, created: datetime, **fields) -> SimpleNamespace:
-    values = {
-        "content": None,
-        "request_key": None,
-        "reply_to_message_id": None,
-        "attempt_no": None,
-        "retry_key": None,
-        "error_code": None,
-        "updated_at": created,
-        "completed_at": None,
-    }
-    return SimpleNamespace(id=message_id, role=role, status=status, created_at=created, **{**values, **fields})
 
 
 class FakeStore:
@@ -149,31 +141,6 @@ def store(monkeypatch, owner, other):
     app.dependency_overrides[get_session] = lambda: fake
     yield fake
     app.dependency_overrides.clear()
-
-
-def sign_in(user_id: int) -> None:
-    """Stand in for access token verification with an already verified user ID."""
-    app.dependency_overrides[current_user_id] = lambda: user_id
-
-
-def call(method: str, path: str, **kwargs) -> httpx.Response:
-    async def send() -> httpx.Response:
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
-            return await client.request(method, path, **kwargs)
-
-    return asyncio.run(send())
-
-
-def error_of(response: httpx.Response) -> dict:
-    """The error body without its per-response trace ID."""
-    error = response.json()["error"]
-    assert set(error) == {"code", "message", "fields", "trace_id"}
-    assert isinstance(error.pop("trace_id"), str)
-    return error
-
-
-def ids(response: httpx.Response) -> list[str]:
-    return [item["id"] for item in response.json()["items"]]
 
 
 @pytest.mark.parametrize(
