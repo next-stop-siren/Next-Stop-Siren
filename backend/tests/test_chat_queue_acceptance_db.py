@@ -16,14 +16,14 @@ from app.models.user import User
 from app.repositories.chat_jobs import database_time
 from app.services import chat, chat_queue, quota
 from app.services.chat_queue import Claimed, PROVIDER_FAILED
-from test_auth_chat_boundaries_db import (
+from auth_chat_boundary_helpers import (
     allow_next_admission,
     boundary_database as boundary_database,
     members as members,
 )
-from test_auth_chat_db import bearer
-from test_auth_chat_events_db import live_api as live_api
-from test_chat_api_db import committed_sessions as committed_sessions
+from auth_chat_helpers import bearer
+from auth_chat_event_helpers import live_api as live_api
+from chat_db_helpers import committed_sessions as committed_sessions
 
 pytestmark = pytest.mark.db
 LEDGER = quota.MemberQuota()

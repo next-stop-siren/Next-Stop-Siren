@@ -12,7 +12,7 @@ from app.models.refresh_session import RefreshSession
 from app.security.session_values import create_csrf_token
 from app.services.csrf import read_csrf_token
 from app.services.refresh import InvalidRefresh, RefreshUnavailable, cancel_refresh_rotation
-from test_refresh_rotation import rotation as rotation
+from refresh_helpers import rotation as rotation
 
 
 def test_csrf_read_releases_lock_without_commit_or_mutation(rotation, auth_settings):

@@ -27,7 +27,7 @@ from app.repositories import chat_jobs as job_repository
 from app.security.tokens import VerifiedToken
 from app.services import chat, chat_queue, chat_views, quota
 from app.services.quota import QuotaLimits, QuotaRejected, WindowLimit
-from test_conversations_api import call, error_of, message, sign_in
+from conversation_api_helpers import call, error_of, message, sign_in
 
 T0 = datetime(2026, 10, 20, 3, 0, 40, tzinfo=UTC)
 QUESTION_PATH = "/api/conversations/501/messages"

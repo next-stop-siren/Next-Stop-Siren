@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.models.refresh_session import RefreshSession
 from app.security.session_values import create_refresh_digest
-from app.security.tokens import TokenIssueError, issue_refresh_token
+from app.security.tokens import TokenIssueError
 from app.services.refresh import (
     InvalidRefresh,
     RefreshLimitReached,
@@ -19,24 +19,12 @@ from app.services.refresh import (
     RefreshUnavailable,
     rotate_refresh_session,
 )
-from app.services.refresh_sessions import LockedRefreshLineage
+
+from refresh_helpers import (
+    rotation as rotation,
+)
 
 MODULE = "app.services.refresh"
-
-
-@pytest.fixture
-def rotation(auth_settings):
-    issued = issue_refresh_token(101, auth_settings, now=datetime.now(timezone.utc) - timedelta(days=7))
-    row = RefreshSession(
-        id=1,
-        user_id=101,
-        token_digest=create_refresh_digest(issued.token, auth_settings),
-        issued_at=issued.issued_at,
-        expires_at=issued.expires_at,
-        revoked_at=None,
-        rotated_from_id=None,
-    )
-    return issued, LockedRefreshLineage(current=row, sessions=(row,))
 
 
 def test_normal_rotation_stores_only_digest_and_returns_after_commit(rotation, auth_settings):
