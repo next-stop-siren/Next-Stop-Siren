@@ -5,6 +5,7 @@ cd "$(dirname "$0")"
 root=$(pwd -P)
 store="$root/.cache/host-tools"
 manifest="$root/scripts/host-tools.manifest"
+. "$root/scripts/toolchain.sh"
 
 fail() { printf 'Host tools: %s\n' "$*" >&2; exit 2; }
 command -v git >/dev/null 2>&1 || fail 'Install Git before using this repository.'
@@ -20,23 +21,19 @@ mkdir -p "$store"
 
 entry() { awk -F '|' -v p="$platform" -v t="$1" '$1==p && $2==t {print $3 "|" $4 "|" $5}' "$manifest"; }
 expected_path() {
-  case "$1" in
-    node) printf '%s/bin/node' "$2" ;;
-    npm) printf '%s/bin/npm' "$2" ;;
-    python) printf '%s/python/bin/python3.13' "$2" ;;
-    uv) printf '%s/uv' "$2" ;;
-  esac
+  printf '%s/%s' "$2" "$(b71_executable "$1" "$platform" "$version")"
 }
+
 verify() {
   tool=$1; dir=$2; digest=$3
   [ -f "$dir/.archive-sha256" ] && [ "$(cat "$dir/.archive-sha256")" = "$digest" ] || return 1
   case "$tool" in
     node)
       [ -x "$dir/bin/node" ] && [ -f "$dir/bin/npm" ] || return 1
-      [ "$("$dir/bin/node" --version 2>/dev/null)" = v24.21.0 ] || return 1
-      [ "$(PATH="$dir/bin:$PATH" "$dir/bin/npm" --version 2>/dev/null)" = 11.19.0 ] || return 1 ;;
-    python) [ "$("$dir/python/bin/python3.13" --version 2>&1)" = 'Python 3.13.15' ] || return 1 ;;
-    uv) [ "$("$dir/uv" --version 2>/dev/null | cut -d ' ' -f 1,2)" = 'uv 0.11.19' ] || return 1 ;;
+      [ "$("$dir/bin/node" --version 2>/dev/null)" = "v$version" ] || return 1
+      [ "$(PATH="$dir/bin:$PATH" "$dir/bin/npm" --version 2>/dev/null)" = "$(b71_version "$root" npm)" ] || return 1 ;;
+    python) [ "$("$(expected_path python "$dir")" --version 2>&1)" = "Python $version" ] || return 1 ;;
+    uv) [ "$("$dir/uv" --version 2>/dev/null | cut -d ' ' -f 1,2)" = "uv $version" ] || return 1 ;;
   esac
   [ -f "$dir/.binary-sha256" ] || return 1
   binary=$(expected_path "$tool" "$dir")
@@ -65,7 +62,7 @@ install_one() {
   mkdir "$stage/out"
   tar -xzf "$archive" -C "$stage/out" || fail "$name archive extraction failed."
   case "$name" in
-    node) source_dir="$stage/out/node-v24.21.0-$platform"
+    node) source_dir="$stage/out/node-v$version-$platform"
           [ -n "$source_dir" ] || fail 'Node archive layout changed.'
           [ -d "$source_dir" ] || fail 'Node archive layout changed.'
           mv "$source_dir" "$stage/ready" ;;

@@ -24,15 +24,18 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+      - name: Read pinned toolchain
+        id: toolchain
+        run: awk -F '|' 'NR>1 && !seen[$2]++ { print $2 "=" $3 }' scripts/host-tools.manifest >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: '24.21.0'
+          node-version: ${{ steps.toolchain.outputs.node }}
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
-          python-version: '3.13.15'
+          python-version: ${{ steps.toolchain.outputs.python }}
       - uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
         with:
-          version: '0.11.19'
+          version: ${{ steps.toolchain.outputs.uv }}
           enable-cache: false
       - name: Prepare locked dependencies and example-only settings
         run: |
@@ -40,10 +43,11 @@ jobs:
           npm --version
           python --version
           uv --version
-          test "$(node --version)" = 'v24.21.0'
-          test "$(npm --version)" = '11.19.0'
-          test "$(python --version)" = 'Python 3.13.15'
-          test "$(uv --version | cut -d ' ' -f 2)" = '0.11.19'
+          python scripts/check_toolchain.py
+          test "$(node --version)" = "v${{ steps.toolchain.outputs.node }}"
+          test "$(npm --version)" = "${{ steps.toolchain.outputs.npm }}"
+          test "$(python --version)" = "Python ${{ steps.toolchain.outputs.python }}"
+          test "$(uv --version | cut -d ' ' -f 2)" = "${{ steps.toolchain.outputs.uv }}"
           cp .env.example .env
           npm ci --prefix frontend
           uv sync --directory backend --locked --no-managed-python --python "$(command -v python)"

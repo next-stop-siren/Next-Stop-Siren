@@ -1,11 +1,18 @@
 /** Frontend-only commands. Node stdlib; no Python, backend, .env or Docker access. */
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { dirname, delimiter, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const pinned = {}
+for (const row of readFileSync(resolve(root, 'scripts/host-tools.manifest'), 'utf8').trim().split(/\r?\n/).slice(1)) {
+  const [, tool, version] = row.split('|')
+  if (!/^\d+\.\d+\.\d+$/.test(version) || (pinned[tool] && pinned[tool] !== version)) throw new Error(`Invalid or conflicting pinned version: ${tool}`)
+  pinned[tool] = version
+}
+if (!pinned.node || !pinned.npm) throw new Error('Node and bundled npm must be pinned')
 const frontend = resolve(root, 'frontend')
 const commands = ['frontend-setup', 'frontend-dev', 'frontend-check', 'frontend-test', 'frontend-build']
 const env = { ...process.env, PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}` }
@@ -51,9 +58,9 @@ async function dev() {
 }
 export async function main(command) {
   if (!commands.includes(command)) throw new Error(`Use: ${commands.join(', ')}`)
-  if (process.version !== 'v24.21.0') throw new Error(`Node v24.21.0 required; found ${process.version}`)
+  if (process.version !== `v${pinned.node}`) throw new Error(`Node v${pinned.node} required; found ${process.version}`)
   const version = run(['--version'], true)
-  if (version !== '11.19.0') throw new Error(`npm 11.19.0 required; found ${version}`)
+  if (version !== pinned.npm) throw new Error(`npm ${pinned.npm} required; found ${version}`)
   if (command === 'frontend-setup') { run(['ci']); return }
   if (!existsSync(resolve(frontend, 'node_modules'))) throw new Error('Run frontend-setup first')
   if (command === 'frontend-dev') { await dev(); return }

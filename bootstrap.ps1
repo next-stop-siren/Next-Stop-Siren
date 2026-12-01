@@ -2,6 +2,7 @@ param([switch]$FrontendOnly)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 $store = Join-Path $PSScriptRoot '.cache/host-tools'
+. (Join-Path $PSScriptRoot 'scripts/toolchain.ps1')
 $manifest = Import-Csv (Join-Path $PSScriptRoot 'scripts/host-tools.manifest') -Delimiter '|'
 if (-not (Get-Command git -ErrorAction SilentlyContinue)) { throw 'Install Git before using this repository.' }
 if (-not [Environment]::Is64BitOperatingSystem -or $env:PROCESSOR_ARCHITECTURE -notin @('AMD64', 'ARM64')) {
@@ -11,11 +12,7 @@ if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { throw 'Windows ARM64 is not suppo
 New-Item -ItemType Directory -Force $store | Out-Null
 
 function Get-BinaryPath([string]$name, [string]$dir) {
-    switch ($name) {
-        'node' { return (Join-Path $dir 'node.exe') }
-        'python' { return (Join-Path $dir 'python/python.exe') }
-        'uv' { return (Join-Path $dir 'uv.exe') }
-    }
+    return (Join-Path $dir (Get-B71Executable $name 'win-x64' (Get-B71Version $PSScriptRoot $name)))
 }
 function Test-Tool([string]$name, [string]$dir, [string]$digest) {
     $receipt = Join-Path $dir '.archive-sha256'
@@ -27,15 +24,15 @@ function Test-Tool([string]$name, [string]$dir, [string]$digest) {
     try {
         switch ($name) {
             'node' {
-                if ((& $binary --version) -ne 'v24.21.0') { return $false }
+                if ((& $binary --version) -ne ('v' + (Get-B71Version $PSScriptRoot 'node'))) { return $false }
                 $npm = Join-Path $dir 'npm.cmd'
                 if (-not (Test-Path $npm)) { return $false }
                 $oldPath = $env:PATH
-                try { $env:PATH = "$dir;$oldPath"; if ((& $npm --version) -ne '11.19.0') { return $false } }
+                try { $env:PATH = "$dir;$oldPath"; if ((& $npm --version) -ne (Get-B71Version $PSScriptRoot 'npm')) { return $false } }
                 finally { $env:PATH = $oldPath }
             }
-            'python' { if ((& $binary --version) -ne 'Python 3.13.15') { return $false } }
-            'uv' { if ((& $binary --version) -notmatch '^uv 0\.11\.19( |$)') { return $false } }
+            'python' { if ((& $binary --version) -ne ('Python ' + (Get-B71Version $PSScriptRoot 'python'))) { return $false } }
+            'uv' { if ((& $binary --version) -notmatch ('^uv ' + [regex]::Escape((Get-B71Version $PSScriptRoot 'uv')) + '( |$)')) { return $false } }
         }
         return $true
     } catch { return $false }
@@ -67,7 +64,7 @@ function Install-Tool([string]$name) {
             if ($LASTEXITCODE -ne 0) { throw "$name archive extraction failed." }
         }
         switch ($name) {
-            'node' { $source = Join-Path $out 'node-v24.21.0-win-x64' }
+            'node' { $source = Join-Path $out ("node-v" + $item.version + "-win-x64") }
             'python' { $source = $out }
             'uv' { $source = $out }
         }

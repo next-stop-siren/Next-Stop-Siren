@@ -15,6 +15,7 @@ import unittest
 from unittest.mock import patch
 
 import local
+import local_database
 
 
 class LocalAutomationTest(unittest.TestCase):
@@ -53,7 +54,7 @@ class LocalAutomationTest(unittest.TestCase):
 
                 try:
                     with patch.object(local, "spawn", side_effect=spawn), \
-                         patch.object(local, "with_test_database", side_effect=database), \
+                         patch.object(local_database.DatabaseTools, "with_test_database", side_effect=database), \
                          patch.object(local, "DB_TEST_TIMEOUT_SECONDS", 0.3), \
                          patch.object(local, "tool", return_value=[sys.executable, "-c", parent]):
                         if launcher_exited:
@@ -80,7 +81,7 @@ class LocalAutomationTest(unittest.TestCase):
             finally:
                 order.append("database-stop")
 
-        with patch.object(local, "with_test_database", side_effect=database), \
+        with patch.object(local_database.DatabaseTools, "with_test_database", side_effect=database), \
              patch.object(local, "spawn", return_value=child) as spawn, \
              patch.object(local, "stop_child", side_effect=lambda _: order.append("process-stop")):
             with self.assertRaisesRegex(local.Failure, "timed out"):
@@ -218,14 +219,14 @@ class LocalAutomationTest(unittest.TestCase):
                                  for call in command.call_args_list), 2)
 
     def test_rejected_test_database_never_starts_compose(self):
-        with patch.object(local, "checked_test_url", side_effect=local.Failure("unsafe target", 2)), \
+        with patch.object(local_database.DatabaseTools, "checked_test_url", side_effect=local.Failure("unsafe target", 2)), \
              patch.object(local, "compose") as compose:
             with self.assertRaises(local.Failure):
                 local.test_db()
             compose.assert_not_called()
 
     def test_rejected_test_schema_initialization_never_runs_sql_or_compose(self):
-        with patch.object(local, "checked_test_url", side_effect=local.Failure("unsafe target", 2)), \
+        with patch.object(local_database.DatabaseTools, "checked_test_url", side_effect=local.Failure("unsafe target", 2)), \
              patch.object(local, "compose") as compose, patch.object(local, "run") as command:
             with self.assertRaises(local.Failure):
                 local.db_init_test()
@@ -236,7 +237,7 @@ class LocalAutomationTest(unittest.TestCase):
         order = []
         url = "postgresql://test:secret@127.0.0.1:55433/test"
         with patch.object(local, "preflight"), patch.object(local, "require_free_ports"), \
-             patch.object(local, "with_test_database", side_effect=lambda action: action(url)), \
+             patch.object(local_database.DatabaseTools, "with_test_database", side_effect=lambda action: action(url)), \
              patch.object(local, "initialize_test_schema", side_effect=lambda target: order.append(("schema", target))), \
              patch.object(local, "spawn", side_effect=lambda command, cwd, env=None: order.append(("spawn", cwd))), \
              patch.object(local, "wait_http"), patch.object(local, "stop_child"), \
@@ -250,7 +251,7 @@ class LocalAutomationTest(unittest.TestCase):
         url = "postgresql://test:secret@127.0.0.1:55433/test"
         with patch.dict(os.environ, {"AUTH_ACCESS_KEY": ""}), patch.object(local, "preflight"), \
              patch.object(local, "require_free_ports"), patch.object(local, "initialize_test_schema"), \
-             patch.object(local, "with_test_database", side_effect=lambda action: action(url)), \
+             patch.object(local_database.DatabaseTools, "with_test_database", side_effect=lambda action: action(url)), \
              patch.object(local, "spawn", side_effect=lambda command, cwd, env=None: spawned.append(env)), \
              patch.object(local, "wait_http"), patch.object(local, "stop_child"), patch.object(local, "run"):
             local.test_e2e()
@@ -287,7 +288,7 @@ class LocalAutomationTest(unittest.TestCase):
         settings = {"DATABASE_URL": "postgresql://dev:secret@127.0.0.1:55432/dev",
                     "DEV_DB_USER": "dev", "DEV_DB_PASSWORD": "secret", "DEV_DB_NAME": "dev"}
         with patch.object(local, "preflight"), patch.object(local, "read_settings", return_value=settings), \
-             patch.object(local, "ensure_dev_container", side_effect=local.Failure("foreign", 2)), \
+             patch.object(local_database.DatabaseTools, "ensure_dev_container", side_effect=local.Failure("foreign", 2)), \
              patch.object(local, "run") as command:
             with self.assertRaises(local.Failure):
                 local.db_init()
@@ -295,14 +296,14 @@ class LocalAutomationTest(unittest.TestCase):
 
     def test_test_database_restores_initially_stopped_service(self):
         calls = []
-        with patch.object(local, "checked_test_url", return_value="validated"), \
-             patch.object(local, "ensure_test_compose_target"), \
+        with patch.object(local_database.DatabaseTools, "checked_test_url", return_value="validated"), \
+             patch.object(local_database.DatabaseTools, "ensure_test_compose_target"), \
              patch.object(local, "preflight"), \
-             patch.object(local, "test_db_state", side_effect=[None, "123456789abc", "123456789abc"]), \
-             patch.object(local, "inspect_test_container", return_value="123456789abc0000") as inspect, \
-             patch.object(local, "wait_test_database") as sql, \
-             patch.object(local, "verify_host_database") as host, \
-             patch.object(local, "stop_test_container") as stop, \
+             patch.object(local_database.DatabaseTools, "test_db_state", side_effect=[None, "123456789abc", "123456789abc"]), \
+             patch.object(local_database.DatabaseTools, "inspect_test_container", return_value="123456789abc0000") as inspect, \
+             patch.object(local_database.DatabaseTools, "wait_test_database") as sql, \
+             patch.object(local_database.DatabaseTools, "verify_host_database") as host, \
+             patch.object(local_database.DatabaseTools, "stop_test_container") as stop, \
              patch.object(local, "compose", side_effect=lambda *args, **kwargs: calls.append(args)):
             local.with_test_database(lambda url: self.assertEqual(url, "validated"))
         self.assertEqual(calls, [("up", "-d", "db-test")])
@@ -312,13 +313,13 @@ class LocalAutomationTest(unittest.TestCase):
         stop.assert_called_once_with("123456789abc0000")
 
     def test_test_database_preserves_initially_running_service(self):
-        with patch.object(local, "checked_test_url", return_value="validated"), \
-             patch.object(local, "ensure_test_compose_target"), \
+        with patch.object(local_database.DatabaseTools, "checked_test_url", return_value="validated"), \
+             patch.object(local_database.DatabaseTools, "ensure_test_compose_target"), \
              patch.object(local, "preflight"), \
-             patch.object(local, "test_db_state", return_value="123456789abc"), \
-             patch.object(local, "inspect_test_container", return_value="123456789abc0000") as inspect, \
-             patch.object(local, "wait_test_database") as sql, \
-             patch.object(local, "verify_host_database") as host, \
+             patch.object(local_database.DatabaseTools, "test_db_state", return_value="123456789abc"), \
+             patch.object(local_database.DatabaseTools, "inspect_test_container", return_value="123456789abc0000") as inspect, \
+             patch.object(local_database.DatabaseTools, "wait_test_database") as sql, \
+             patch.object(local_database.DatabaseTools, "verify_host_database") as host, \
              patch.object(local, "compose") as compose:
             local.with_test_database(lambda url: self.assertEqual(url, "validated"))
             compose.assert_not_called()
@@ -346,13 +347,13 @@ class LocalAutomationTest(unittest.TestCase):
                     details["NetworkSettings"]["Ports"]["5432/tcp"][0]["HostPort"] = "55434"
                 else:
                     details["Mounts"][0]["Name"] = "foreign-volume"
-                with patch.object(local, "checked_test_url", return_value="validated"), \
-                     patch.object(local, "ensure_test_compose_target"), \
+                with patch.object(local_database.DatabaseTools, "checked_test_url", return_value="validated"), \
+                     patch.object(local_database.DatabaseTools, "ensure_test_compose_target"), \
                      patch.object(local, "preflight"), \
-                     patch.object(local, "test_db_state", return_value="123456789abc"), \
+                     patch.object(local_database.DatabaseTools, "test_db_state", return_value="123456789abc"), \
                      patch.object(local, "run", return_value=json.dumps([details])), \
-                     patch.object(local, "wait_test_database") as sql, \
-                     patch.object(local, "verify_host_database") as host, \
+                     patch.object(local_database.DatabaseTools, "wait_test_database") as sql, \
+                     patch.object(local_database.DatabaseTools, "verify_host_database") as host, \
                      patch.object(local, "compose") as compose:
                     with self.assertRaisesRegex(local.Failure, "container ownership"):
                         local.with_test_database(lambda _: self.fail("action reached"))
@@ -361,13 +362,13 @@ class LocalAutomationTest(unittest.TestCase):
                     compose.assert_not_called()
 
     def test_foreign_host_port_fails_before_action_and_preserves_running_service(self):
-        with patch.object(local, "checked_test_url", return_value="validated"), \
-             patch.object(local, "ensure_test_compose_target"), \
+        with patch.object(local_database.DatabaseTools, "checked_test_url", return_value="validated"), \
+             patch.object(local_database.DatabaseTools, "ensure_test_compose_target"), \
              patch.object(local, "preflight"), \
-             patch.object(local, "test_db_state", return_value="123456789abc"), \
-             patch.object(local, "inspect_test_container", return_value="123456789abc0000"), \
-             patch.object(local, "wait_test_database"), \
-             patch.object(local, "verify_host_database", side_effect=local.Failure("foreign port", 2)), \
+             patch.object(local_database.DatabaseTools, "test_db_state", return_value="123456789abc"), \
+             patch.object(local_database.DatabaseTools, "inspect_test_container", return_value="123456789abc0000"), \
+             patch.object(local_database.DatabaseTools, "wait_test_database"), \
+             patch.object(local_database.DatabaseTools, "verify_host_database", side_effect=local.Failure("foreign port", 2)), \
              patch.object(local, "compose") as compose:
             with self.assertRaises(local.Failure):
                 local.with_test_database(lambda _: self.fail("action reached"))
@@ -375,13 +376,13 @@ class LocalAutomationTest(unittest.TestCase):
 
     def test_service_swap_before_host_proof_never_reaches_action(self):
         events = []
-        with patch.object(local, "checked_test_url", return_value="validated"), \
-             patch.object(local, "ensure_test_compose_target"), \
+        with patch.object(local_database.DatabaseTools, "checked_test_url", return_value="validated"), \
+             patch.object(local_database.DatabaseTools, "ensure_test_compose_target"), \
              patch.object(local, "preflight"), \
-             patch.object(local, "test_db_state", side_effect=["123456789abc", "fedcba987654"]), \
-             patch.object(local, "inspect_test_container", return_value="123456789abc0000"), \
-             patch.object(local, "wait_test_database", side_effect=lambda cid: events.append(("sql", cid))), \
-             patch.object(local, "verify_host_database", side_effect=lambda url, cid: events.append(("host", cid))), \
+             patch.object(local_database.DatabaseTools, "test_db_state", side_effect=["123456789abc", "fedcba987654"]), \
+             patch.object(local_database.DatabaseTools, "inspect_test_container", return_value="123456789abc0000"), \
+             patch.object(local_database.DatabaseTools, "wait_test_database", side_effect=lambda cid: events.append(("sql", cid))), \
+             patch.object(local_database.DatabaseTools, "verify_host_database", side_effect=lambda url, cid: events.append(("host", cid))), \
              patch.object(local, "compose") as compose:
             with self.assertRaisesRegex(local.Failure, "service changed"):
                 local.with_test_database(lambda _: self.fail("action reached"))
@@ -401,36 +402,36 @@ class LocalAutomationTest(unittest.TestCase):
             self.assertEqual(argv[-2:], ["stop", "123456789abc0000"])
             calls.append("stopped-owned-id")
             return "123456789abc0000"
-        with patch.object(local, "checked_test_url", return_value="validated"), \
-             patch.object(local, "ensure_test_compose_target"), \
+        with patch.object(local_database.DatabaseTools, "checked_test_url", return_value="validated"), \
+             patch.object(local_database.DatabaseTools, "ensure_test_compose_target"), \
              patch.object(local, "preflight"), \
-             patch.object(local, "test_db_state", side_effect=state), \
-             patch.object(local, "inspect_test_container", return_value="123456789abc0000"), \
-             patch.object(local, "wait_test_database"), \
-             patch.object(local, "verify_host_database"), \
+             patch.object(local_database.DatabaseTools, "test_db_state", side_effect=state), \
+             patch.object(local_database.DatabaseTools, "inspect_test_container", return_value="123456789abc0000"), \
+             patch.object(local_database.DatabaseTools, "wait_test_database"), \
+             patch.object(local_database.DatabaseTools, "verify_host_database"), \
              patch.object(local, "compose"), \
              patch.object(local, "run", side_effect=command):
             local.with_test_database(lambda _: current.update(id="fedcba987654"))
         self.assertIn("stopped-owned-id", calls)
 
     def test_up_success_with_missing_ps_id_uses_exact_fallback_or_reports_residual(self):
-        with patch.object(local, "checked_test_url", return_value="validated"), \
-             patch.object(local, "ensure_test_compose_target"), \
+        with patch.object(local_database.DatabaseTools, "checked_test_url", return_value="validated"), \
+             patch.object(local_database.DatabaseTools, "ensure_test_compose_target"), \
              patch.object(local, "preflight"), \
-             patch.object(local, "test_db_state", side_effect=[None, None, "123456789abc"]), \
+             patch.object(local_database.DatabaseTools, "test_db_state", side_effect=[None, None, "123456789abc"]), \
              patch.object(local, "compose", side_effect=lambda *args, **_: "123456789abc0000" if args[:2] == ("ps", "-q") else ""), \
-             patch.object(local, "inspect_test_container", return_value="123456789abc0000"), \
-             patch.object(local, "wait_test_database"), \
-             patch.object(local, "verify_host_database"), \
-             patch.object(local, "stop_test_container") as stop:
+             patch.object(local_database.DatabaseTools, "inspect_test_container", return_value="123456789abc0000"), \
+             patch.object(local_database.DatabaseTools, "wait_test_database"), \
+             patch.object(local_database.DatabaseTools, "verify_host_database"), \
+             patch.object(local_database.DatabaseTools, "stop_test_container") as stop:
             local.with_test_database(lambda _: None)
             stop.assert_called_once_with("123456789abc0000")
-        with patch.object(local, "checked_test_url", return_value="validated"), \
-             patch.object(local, "ensure_test_compose_target"), \
+        with patch.object(local_database.DatabaseTools, "checked_test_url", return_value="validated"), \
+             patch.object(local_database.DatabaseTools, "ensure_test_compose_target"), \
              patch.object(local, "preflight"), \
-             patch.object(local, "test_db_state", side_effect=[None, None]), \
+             patch.object(local_database.DatabaseTools, "test_db_state", side_effect=[None, None]), \
              patch.object(local, "compose", return_value=""), \
-             patch.object(local, "stop_test_container") as stop:
+             patch.object(local_database.DatabaseTools, "stop_test_container") as stop:
             with self.assertRaisesRegex(local.Failure, "may remain running"):
                 local.with_test_database(lambda _: self.fail("action reached"))
             stop.assert_not_called()
@@ -447,7 +448,7 @@ class LocalAutomationTest(unittest.TestCase):
                            ("COMPOSE_PROJECT_NAME", "alternate"),
                            ("COMPOSE_ENV_FILES", "/tmp/alternate.env")):
             with self.subTest(key=key), patch.dict(os.environ, {key: value}), \
-                 patch.object(local, "checked_test_url", return_value="validated"), \
+                 patch.object(local_database.DatabaseTools, "checked_test_url", return_value="validated"), \
                  patch.object(local, "compose") as compose:
                 with self.assertRaisesRegex(local.Failure, "Compose environment overrides"):
                     local.with_test_database(lambda _: None)
@@ -456,8 +457,8 @@ class LocalAutomationTest(unittest.TestCase):
     def test_env_compose_routing_rejected_before_service_command(self):
         for key in ("COMPOSE_FILE", "COMPOSE_PROJECT_NAME", "COMPOSE_ENV_FILES",
                     "export COMPOSE_FILE"):
-            with self.subTest(key=key), patch.object(local, "checked_test_url", return_value="validated"), \
-                 patch.object(local, "read_settings", return_value={key: "alternate"}), \
+            with self.subTest(key=key), patch.object(local_database.DatabaseTools, "checked_test_url", return_value="validated"), \
+                 patch.object(local_database, "read_settings", return_value={key: "alternate"}), \
                  patch.object(local, "compose") as compose:
                 with self.assertRaisesRegex(local.Failure, "Compose settings in .env"):
                     local.with_test_database(lambda _: None)
@@ -465,15 +466,15 @@ class LocalAutomationTest(unittest.TestCase):
 
     def test_remote_docker_host_and_context_rejected_before_compose(self):
         with patch.dict(os.environ, {"DOCKER_HOST": "tcp://remote.example:2376"}), \
-             patch.object(local, "checked_test_url", return_value="validated"), \
-             patch.object(local, "read_settings", return_value={}), \
+             patch.object(local_database.DatabaseTools, "checked_test_url", return_value="validated"), \
+             patch.object(local_database, "read_settings", return_value={}), \
              patch.object(local, "compose") as compose:
             with self.assertRaisesRegex(local.Failure, "local Docker endpoint"):
                 local.with_test_database(lambda _: None)
             compose.assert_not_called()
         with patch.dict(os.environ, {"DOCKER_CONTEXT": "remote"}), \
-             patch.object(local, "checked_test_url", return_value="validated"), \
-             patch.object(local, "read_settings", return_value={}), \
+             patch.object(local_database.DatabaseTools, "checked_test_url", return_value="validated"), \
+             patch.object(local_database, "read_settings", return_value={}), \
              patch.object(local, "run", return_value='"ssh://remote.example"'), \
              patch.object(local, "compose") as compose:
             with self.assertRaisesRegex(local.Failure, "local Docker context"):
@@ -486,8 +487,8 @@ class LocalAutomationTest(unittest.TestCase):
             "volumes": [{"type": "volume", "source": "db-test-data",
                          "target": "/var/lib/postgresql/data"}]}},
             "volumes": {"db-test-data": {"name": "b7-1_db-test-data"}}}
-        with patch.object(local, "read_settings", return_value={}), \
-             patch.object(local, "ensure_local_docker"), \
+        with patch.object(local_database, "read_settings", return_value={}), \
+             patch.object(local_database.DatabaseTools, "ensure_local_docker"), \
              patch.object(local, "compose", return_value=json.dumps(config)) as compose:
             with self.assertRaisesRegex(local.Failure, "dedicated local service"):
                 local.ensure_test_compose_target()

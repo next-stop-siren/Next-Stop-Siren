@@ -23,6 +23,7 @@ class BootstrapTest(unittest.TestCase):
         self.root = Path(self.temp.name)
         (self.root / "scripts").mkdir()
         shutil.copy2(ROOT / "bootstrap.sh", self.root / "bootstrap.sh")
+        shutil.copy2(ROOT / "scripts/toolchain.sh", self.root / "scripts/toolchain.sh")
         self.stub = self.root / "stubs"
         self.stub.mkdir()
         archive = self.root / "fixture.tar.gz"
@@ -39,6 +40,7 @@ class BootstrapTest(unittest.TestCase):
         (self.root / "scripts" / "host-tools.manifest").write_text(
             f"platform|tool|version|sha256|url\n"
             f"darwin-{arch}|node|24.21.0|{digest}|https://example.invalid/fixture\n"
+            "all|npm|11.19.0||\n"
         )
         stub = self.stub / "curl"
         stub.write_text("#!/bin/sh\nwhile [ \"$#\" -gt 0 ]; do\n"

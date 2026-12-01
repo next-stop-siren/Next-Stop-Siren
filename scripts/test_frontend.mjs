@@ -22,6 +22,7 @@ test('shell frontend commands bypass Python, uv, Docker and browser installation
     mkdirSync(resolve(temp, 'scripts'))
     mkdirSync(resolve(temp, 'frontend/node_modules'), { recursive: true })
     copyFileSync(resolve(root, 'local.sh'), resolve(temp, 'local.sh'))
+    for (const file of ['toolchain.sh', 'host-tools.manifest']) copyFileSync(resolve(root, 'scripts', file), resolve(temp, 'scripts', file))
     copyFileSync(resolve(root, 'scripts/frontend.mjs'), resolve(temp, 'scripts/frontend.mjs'))
     writeFileSync(resolve(temp, 'bootstrap.sh'), '#!/bin/sh\n[ "$1" = --frontend ] || exit 99\n', { mode: 0o755 })
     const npm = resolve(temp, 'npm')
