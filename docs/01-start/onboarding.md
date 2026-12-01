@@ -117,7 +117,7 @@ PY
 
 **선택 절차다.** 로컬 가입·로그인과 모의 채팅만 확인하려면 이 절을 건너뛰고 [개발 DB 생성](#2-3-개발-db의-누락-테이블-생성)으로 이동한다.
 
-Google 로그인까지 사용할 팀원은 기존 인증 키 4개와 별도로 아래 Google 항목을 자신의 `.env`에 준비한다. Google 설정이 없어도 로컬 가입·비밀번호 로그인은 사용할 수 있다.
+Google 로그인까지 사용할 팀원은 기존 인증 키 4개와 별도로 아래 Google 항목을 자신의 `.env`에 준비한다. Google 설정은 로컬 비밀번호 로그인과 모의 채팅에 필요하지 않다. 신규 로컬 가입에는 별도로 이메일 가드가 설치된 스키마와 로컬 테스트 SMTP 수신함이 필요하며 [가입 절차](#3-1-swagger로-가입로그인과-모의-대화-확인)를 따른다.
 
 | 설정 | 준비 방법 |
 | --- | --- |
@@ -230,15 +230,21 @@ PowerShell 명령은 Windows에서 실제 실행하지 않았다.
 
 ### 2-3. 개발 DB의 누락 테이블 생성
 
-`setup`이 시작한 개발 DB를 대상으로 저장소 루트에서 실행한다. 인증 키 검증을 마친 뒤 진행하며 Google·AI 설정은 일반 모의 대화에 필요하지 않다.
+`setup`이 시작한 본인 개발 DB를 대상으로 저장소 루트에서 실행한다. 인증 키 검증을 마친 뒤 진행하며 Google·AI 설정은 일반 모의 대화에 필요하지 않다. 아래 명령은 누락 테이블 생성뿐 아니라 이메일 점유와 가드도 설치한다. 기존 데이터가 있는 DB나 과거 백업에서 복원한 DB라면 먼저 아래의 기존 DB 이행 안내를 읽고, 변경 전 백업·쓰기 중지·적용/복구 계획을 확인한다.
 
 ```sh
 ./local.sh db-init
 ```
 
-Windows는 `.\local.ps1 db-init`이다. 현재 등록된 `users`, `auth_identities`, `refresh_sessions`, `conversations`, `messages`, `chat_quotas`, `chat_quota_reservations` 7개 테이블과 #52 대기열 3개 테이블(`chat_queue_members`, `chat_jobs`, `chat_conversation_holds`), 모두 10개를 확인하고 없는 테이블만 만든다. 출력의 개수는 이번에 새로 만든 수가 아니라 등록 모델 수다. `setup`은 이 작업을 대신하지 않는다.
+Windows는 `.\local.ps1 db-init`이다. 현재 등록 모델은 **12개**다. 인증·대화 기반 5개(`users`, `auth_identities`, `refresh_sessions`, `conversations`, `messages`), 한도 2개(`chat_quotas`, `chat_quota_reservations`), 대기열 3개(`chat_queue_members`, `chat_jobs`, `chat_conversation_holds`)에 이메일 점유 `email_claims`·확인 대기 `email_verifications` 2개가 포함된다. 출력의 개수는 이번에 새로 만든 수나 이행 성공 검증 횟수가 아니라 등록 모델 수다. `setup`은 이 작업을 대신하지 않는다.
 
-`create_all()`은 기존 테이블의 컬럼·제약을 바꾸지 않으며 데이터도 삭제하지 않는다. 오래된 스키마가 있으면 `db-init` 성공만으로 호환성을 보장할 수 없다. 삭제·재생성으로 해결하지 말고 백업·적용·복구 계획을 먼저 검토한다. `/api/ready`는 빠진 테이블·컬럼만 알려 주며(#72), 마이그레이션은 별도 후속 작업이다.
+초기화는 같은 트랜잭션에서 다음 순서로 수행한다.
+
+1. `create_all()`로 등록 모델의 누락 테이블을 만든다. 이 함수 자체는 기존 컬럼·제약을 변경하지 않는다.
+2. `users`를 잠그고 기존 `lower(email)`의 점유를 `email_claims`에 채운다. 과거 같은 이메일의 여러 사용자도 점유 한 행만 공유하며 사용자·신원·세션·대화 이력은 병합하거나 삭제하지 않는다.
+3. 신규 사용자 삽입·이메일 변경을 보호하는 `users_email_guard` 트리거를 설치한다. 새 로컬·Google 계정이 같은 이메일을 중복 점유하지 못하게 하며, 기존 계정의 이메일 소유권을 소급 인증하는 절차는 아니다.
+
+따라서 `db-init` 전체를 테이블 생성 전용 명령으로 취급하지 않는다. 기존 DB·복원 DB는 [이메일 소유 확인 스키마·기존 DB 이행](../04-reference/database.md#이메일-소유-확인-스키마기존-db-이행-b71-obs-064)과 [데이터 보존·복구 절차](../../deploy/data-recovery.md)를 먼저 따른다. 변경 전 백업·복원 확인과 쓰기 중지 뒤 검토한 앱 환경에서 읽기 점검, 승인된 `migrate_email_ownership.py --apply`, 적용 후 점검·기존 ID별 로그인/이력·합성 신규 가입 확인을 순서대로 수행한다. 기존 중복 로컬 계정의 소유자를 임의로 고르거나 삭제·재생성으로 해결하지 않는다. 명령 성공과 `/api/ready`만으로 전체 스키마 호환성·데이터 보존·실제 메일 전달을 검증한 것으로 보지 않는다.
 
 ### 3. 화면과 API 실행
 
@@ -251,7 +257,7 @@ curl -f http://127.0.0.1:5173/api/ready    # {"status":"ready"}
 curl -f http://127.0.0.1:8000/api/ready    # {"status":"ready"}
 ```
 
-모두 HTTP 200이어야 한다. `health`는 API 프로세스 응답만 뜻한다. `ready`는 DB `SELECT 1`, 인증 키 설정, 10개 등록 모델의 테이블·컬럼 존재, 대기열 실행기 poll을 확인한다([상태 확인](../04-reference/api.md#상태-확인-72)). 503이면 본문의 `checks`에서 `ok`가 아닌 항목을 고친다(`auth`는 인증 키 설정 뒤 `dev` 재시작, `schema`는 `db-init`). Google 설정과 컬럼 타입·제약 호환성은 확인하지 않으므로 아래 실제 API 절차도 필요하다. 현재 화면에는 인증 API와 기본 HTTP 채팅 경로가 있지만, PR #62의 `202` 접수·작업·구독 계약을 MemberChat에 연결하는 작업은 남아 있다. 아래 실제 API 확인까지 마친 뒤 첫 터미널에서 `Ctrl+C`로 `dev`가 시작한 프로세스를 종료한다.
+모두 HTTP 200이어야 한다. `health`는 API 프로세스 응답만 뜻한다. `ready`는 DB `SELECT 1`, 인증·가입 접수 설정, 등록 모델 12개의 테이블·컬럼 존재와 활성 `users_email_guard` 트리거, 대기열 실행기 poll을 확인한다([상태 확인](../04-reference/api.md#상태-확인-72)). 503이면 본문의 `checks`에서 `ok`가 아닌 항목을 확인한다. `auth`는 인증·가입 설정을 확인한 뒤 `dev`를 재시작하고, `schema`는 누락 테이블/컬럼·이메일 가드를 구분해 위 초기화 또는 기존 DB 이행 절차로 처리한다. `ready`는 읽기 전용 검사이며 DB를 자동 수정하지 않는다. Google·SMTP의 실제 성공, 컬럼 타입·일반 제약·인덱스 호환성이나 가드 함수 본문까지 확인하지 않으므로 아래 실제 API 절차도 필요하다. 현재 화면에는 인증 API와 기본 HTTP 채팅 경로가 있지만, PR #62의 `202` 접수·작업·구독 계약을 MemberChat에 연결하는 작업은 남아 있다. 아래 실제 API 확인까지 마친 뒤 첫 터미널에서 `Ctrl+C`로 `dev`가 시작한 프로세스를 종료한다.
 
 인증 개발은 `http://127.0.0.1`을 기준으로 한다. `.env`의 `AUTH_API_ORIGIN`은 `http://127.0.0.1:8000`, `AUTH_ALLOWED_ORIGINS`는 `http://127.0.0.1:5173,http://127.0.0.1:8000`으로 설정한다. 화면은 5173, Swagger UI는 8000의 `/docs`에서 제공하므로 두 실제 Origin을 모두 허용하고 `localhost`는 제외한다. Origin에는 `/docs` 경로를 포함하지 않는다. `.env` 변경은 실행 중인 앱 설정에 적용되지 않으므로 직접 관리하는 API 개발 프로세스를 재시작한다. Google 로그인 callback은 `http://127.0.0.1:8000/api/auth/google/callback`을 등록한다.
 
@@ -315,11 +321,13 @@ access는 15분 유효하고 보호 API는 쿠키만으로 인증되지 않는�
 export TEST_DATABASE_URL="$(backend/.venv/bin/python -c 'import sys; from pathlib import Path; from urllib.parse import quote; sys.path.insert(0, "backend/tests"); from db_guard import read_settings; s=read_settings(Path(".env")); print("postgresql://"+quote(s["TEST_DB_USER"],safe="")+":"+quote(s["TEST_DB_PASSWORD"],safe="")+"@127.0.0.1:55433/"+quote(s["TEST_DB_NAME"],safe=""))')"
 ./local.sh test-unit
 ./local.sh test-db
-./local.sh db-init-test  # 보호된 테스트 DB에 등록된 10개 테이블 확인·누락 생성
+./local.sh db-init-test  # 보호된 테스트 DB에 등록 모델 12개의 누락 테이블·이메일 가드 설치
 ./local.sh test-e2e
 ./local.sh quality
 ./local.sh build
 ```
+
+`db-init-test`도 개발 DB와 같은 초기화 함수를 사용해 누락 테이블 생성 → 이메일 점유 채우기 → 가드 설치를 수행한다. 전용 테스트 DB의 URL·컨테이너 소유권 보호를 통과한 대상에만 적용하며 개발 DB나 다른 checkout을 테스트 대상으로 바꾸지 않는다. 기존 테스트 데이터가 있다면 위 기존 DB 이행·보존 경계를 먼저 확인한다.
 
 첫 실패에서는 다음 명령으로 넘어가지 않는다. 현재 백엔드에는 실제 HTTP 가입·로그인 access로 모의 답변 저장·새 클라이언트 재조회·2인 격리를 잇는 `test_auth_chat_db.py`와 인증·세션·대화·메시지·GPT 대체 서버 검사가 있고, 프런트엔드에는 비회원·모달 단위 검사와 브라우저 키보드 검사가 있다. Chromium readiness 검사는 Vite가 제공하는 실제 `checkApi`를 불러 API·전용 DB 연결 성공과 모의 503 오류 거부를 확인한다. 사용자 오류 화면이나 실제 로그인→채팅 E2E를 대신하지 않는다. 각 도구가 보고한 실제 실행·skip·실패 수를 기록한다. 전체 테스트 묶음은 `./local.sh test`로도 실행할 수 있다.
 
@@ -395,7 +403,7 @@ print("Auth settings validated")
 '@ | & .\backend\.venv\Scripts\python.exe -
 ```
 
-5. 개발 DB의 누락 테이블을 만든 뒤 서버를 실행한다. 기존 테이블을 마이그레이션하는 명령은 아니다. 이미 실행 중인 `dev`는 해당 터미널에서 `Ctrl+C`로 종료한다. 이어서 [Swagger API 확인](#3-1-swagger로-가입로그인과-모의-대화-확인)을 따른다.
+5. [개발 DB 초기화와 이메일 가드 설치](#2-3-개발-db의-누락-테이블-생성)를 확인한 뒤 서버를 실행한다. `db-init`은 12개 모델의 누락 테이블을 만들고 같은 트랜잭션에서 이메일 점유를 채워 가드를 설치한다. 기존 DB·복원 DB는 먼저 해당 절의 백업·쓰기 중지·명시적 이행 절차를 따른다. 이미 실행 중인 `dev`는 해당 터미널에서 `Ctrl+C`로 종료한다. 이어서 [Swagger API 확인](#3-1-swagger로-가입로그인과-모의-대화-확인)을 따른다.
 
 ```powershell
 .\local.ps1 db-init
