@@ -8,3 +8,4 @@ win-x64|python|3.13.15|26877c51b0aa91066f9d76291c324c6037b2ad8c40a1f85f51801b6c9
 darwin-arm64|uv|0.11.19|d8f59c38e8c4168ee468d423cd63184be12fa6995a4283d41ee1a14d003c9453|https://github.com/astral-sh/uv/releases/download/0.11.19/uv-aarch64-apple-darwin.tar.gz
 darwin-x64|uv|0.11.19|1585f415cade9f061e7f00fe5b00030a79ccfac60c650242ce639ba946138d40|https://github.com/astral-sh/uv/releases/download/0.11.19/uv-x86_64-apple-darwin.tar.gz
 win-x64|uv|0.11.19|1665fc8e37b5d70a134820d6d7891747471a2ac8bc940ee7af0b69fd03b28d61|https://github.com/astral-sh/uv/releases/download/0.11.19/uv-x86_64-pc-windows-msvc.zip
+all|npm|11.19.0||

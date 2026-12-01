@@ -82,3 +82,13 @@ macOS에는 Git과 실행 중인 Docker 엔진·Compose(Colima 또는 Docker Des
 `starttls`는 TLS 업그레이드를 필수로 하고 `tls`는 처음부터 검증된 TLS를 쓴다. `local`은 loopback IP·인증 정보 없음만 허용하며 개발용 로컬 수신함에 쓸 수 있다. 외부 평문 SMTP나 실패 후 다른 전송 수단 대체는 없다. stdlib SMTP 요청 시간 제한은 5초다. 환경 누락·전달 실패는 안전한 503으로 신규 가입 메일을 막고 기존 로그인은 유지한다. 메일 설정은 요청 시 읽지만, 환경값 자체를 바꾼 로컬 프로세스는 새 환경으로 시작해야 한다. 운영 Compose env_file 변경은 기존 배포 절차의 컨테이너 재생성으로 주입한다.
 
 자동 브라우저 검사는 `scripts/signup_test_mailbox.py`의 임시 loopback SMTP 수신함과 합성 주소만 사용한다. `test-e2e`/Issue54 실행기가 수신함을 소유하고 메일 코드는 권한 제한 임시 파일로만 전달하며 실제 SMTP 제공자·실제 주소·요금이 있는 전송은 하지 않는다.
+
+## 로컬 도구 기준과 안전 경계
+
+버전의 공통 기준은 [`host-tools.manifest`](../../scripts/host-tools.manifest)다. 다운로드 URL·SHA256·버전과 Node에 포함된 npm 버전을 기록한다. `all|npm`은 별도 설치물이 아니므로 URL/hash가 없다. 셸·PowerShell·Python·Node 독자는 같은 버전을 읽고 충돌을 거부하며 설치 경로를 버전/플랫폼으로 계산한다.
+
+`.node-version`·`.python-version`, package/lock engines, pyproject의 Python constraint, Dockerfile FROM/빌드 검증에는 각 도구가 직접 해석하는 고정값이 남는다. 특히 Docker는 저장소 파일을 실행하기 전에 FROM을 해석하고 패키지 관리자의 선언 계약도 유지해야 한다. [`check_toolchain.py`](../../scripts/check_toolchain.py)가 이 값을 manifest와 대조한다. CI의 설치 버전도 manifest output을 사용하며 `python scripts/check_toolchain.py`를 실행한다. 테스트의 고정 합성 아카이브 버전은 호스트 선택 기준과 구분한다.
+
+[`local.py`](../../scripts/local.py)는 기존 명령의 진입점이며 DB 소유권/수명은 `local_database.py`, 프로세스 소유/종료는 `local_process.py`가 담당한다. 구현 모듈은 CLI를 역으로 import하지 않는다. DB URL/설정 검증은 `local_db_guard.py`에 있고 `backend/tests/db_guard.py`는 기존 테스트 공개 import의 호환 어댑터다. 실제 host 연결·컨테이너 검사를 URL 검사만으로 대체하지 않는다.
+
+캐시 정리는 backend app/tests/scripts와 루트 scripts, 지정된 프로젝트 캐시만 다룬다. 중첩 `__pycache__`·mypy 캐시를 포함하되 symlink/junction·가상환경 표식·의존성 디렉터리는 건너뛴다. `.env`·DB 볼륨·설치 의존성·host-tools는 대상이 아니다. 회귀 검사는 `python -m unittest discover -s scripts -p 'test_*.py' -v`, 고정 Node의 `node --test scripts/test_frontend.mjs`, backend의 `pytest tests/test_db_guard.py`로 확인한다. 실제 DB·외부 AI는 필요하지 않으며 native Windows/macOS 차이는 실행·skip·실패 결과를 구분해 기록한다.
