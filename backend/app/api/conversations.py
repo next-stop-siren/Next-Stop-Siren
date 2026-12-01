@@ -16,7 +16,7 @@ from app.api.auth import current_user_id
 from app.api.chat import LEDGER, after_commit, current_limits, quota_refusal
 from app.api.chat_payloads import job_out, message_out
 from app.api.errors import ApiError, ApiErrorCode, not_found
-from app.api.schemas import (
+from app.schemas.chat import (
     Accepted,
     ConversationCreated,
     ConversationOut,

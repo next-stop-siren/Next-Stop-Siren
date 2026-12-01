@@ -32,7 +32,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.api.chat_payloads import item_out, limits_out
-from app.api.schemas import AnswerDelta, Snapshot
+from app.schemas.chat import AnswerDelta, Snapshot
 from app.observability import SafeError
 from app.repositories import chat_jobs as repository
 from app.services import chat_views

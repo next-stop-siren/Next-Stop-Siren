@@ -1,3 +1,4 @@
+import type { ChatJobState } from './chatContracts'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
   allowedTransitions,
@@ -13,7 +14,6 @@ import {
   summarizeQueue,
   transitionTask,
   isWaitingStatus,
-  type ChatJobState,
   type EnqueueRejection,
   type MemberChatMockState,
 } from './memberChatMock'

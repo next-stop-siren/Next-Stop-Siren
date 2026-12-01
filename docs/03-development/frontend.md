@@ -58,3 +58,7 @@ PR 전에는 저장소에 마련된 Biome 포맷·린트, TypeScript 검사와 �
 ## 운영자 화면
 
 `/operator`는 기존 AuthProvider로 로그인한 뒤 운영 상태 API를 조회한다. 회원 사이드바의 `운영 상태 (새 탭)`은 채팅 탭을 그대로 둔다. 권한은 서버의 안정적인 회원 ID allowlist가 결정하며 링크나 클라이언트 주장은 근거가 아니다. 비회원 로그인 안내, 403, 조회 실패·재시도, 실제 준비 상태, 없음·비어 있음·잘못됨·10분 이상 지연된 모니터 자료를 구분한다. 자동 폴링 없이 명시적 새로고침하며 1분 지난 조회에 안내한다. 회원/토큰 변경 시 이전 요청을 중단하고 이전 자료를 즉시 지운다. 사건 목록은 실제 monitor 관측에서 추린 최대 100건이며 첫 관측의 장애 시작이나 비어 있는 이력을 만들어 내지 않는다. 활성화·해제, 제한된 host producer와 읽기 전용 파일 경로는 [배포 문서](../../deploy/README.md#운영자-대시보드와-제한된-모니터-내보내기-ops-067)를 따른다.
+
+## 공유 채팅 타입
+
+`features/member-chat/chatContracts.ts`가 실제 대기열·API adapter·상태 라벨·목업이 함께 쓰는 `ChatJobState`, `MemberChatMessage`, `MemberChatConversation`을 정의한다. 실제 기능은 공유 타입을 목업에서 import하지 않는다. `memberChatMock.ts`는 기존 preview 소비자의 import 호환성만 재수출하며 전이·합성 상태는 목업 전용으로 유지한다. 대기열 wire 형식은 기존 `chatQueueTypes.ts`와 `memberChatApiTypes.ts`가 담당한다.

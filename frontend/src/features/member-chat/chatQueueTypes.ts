@@ -6,7 +6,7 @@
  */
 
 import type { ApiMessage } from './memberChatApiTypes'
-import type { ChatJobState } from './memberChatMock'
+import type { ChatJobState } from './chatContracts'
 
 export type ChatJobKind = 'question' | 'retry'
 
