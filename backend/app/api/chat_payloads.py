@@ -2,7 +2,7 @@
 
 from typing import cast
 
-from app.api.schemas import JobAction, JobItem, JobOut, JobState, LimitsOut, MessageOut, QueueOut, WindowOut
+from app.schemas.chat import JobAction, JobItem, JobOut, JobState, LimitsOut, MessageOut, QueueOut, WindowOut
 from app.models.conversation import Message
 from app.services import chat_views
 from app.services.quota import WindowLimit

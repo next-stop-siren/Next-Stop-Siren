@@ -4,31 +4,10 @@
  * docs/04-reference/chat-queue-api-draft.md(API 제안 초안)입니다.
  */
 
-export type ChatJobState =
-  | 'queued'
-  | 'running'
-  | 'paused'
-  | 'completed'
-  | 'failed'
-  | 'interrupted'
-  | 'canceled'
-  | 'expired'
+import type { ChatJobState, MemberChatConversation, MemberChatMessage } from './chatContracts'
 
-export interface MemberChatMessage {
-  id: string
-  question: string
-  answer?: string
-  status: ChatJobState
-  createdAt: string
-  acceptedAt?: string
-  expiresAt?: string
-}
-
-export interface MemberChatConversation {
-  id: string
-  title: string
-  messages: MemberChatMessage[]
-}
+// Compatibility imports for existing preview consumers; definitions live in the shared contract.
+export type { ChatJobState, MemberChatConversation, MemberChatMessage } from './chatContracts'
 
 export interface MemberChatMockState {
   conversations: MemberChatConversation[]
