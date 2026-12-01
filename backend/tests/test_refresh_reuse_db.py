@@ -29,7 +29,7 @@ from app.services.refresh import (
     RefreshUnavailable,
     rotate_refresh_session,
 )
-from test_refresh_rotation_db import snapshot, stored as stored
+from refresh_db_helpers import snapshot, stored as stored
 
 pytestmark = pytest.mark.db
 MODULE = "app.services.refresh"

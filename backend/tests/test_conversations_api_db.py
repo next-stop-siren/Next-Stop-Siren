@@ -19,7 +19,7 @@ from app.db import get_session
 from app.main import app
 from app.models.conversation import Conversation, Message
 from app.models.user import User
-from test_conversations_api import call, error_of, ids, sign_in
+from conversation_api_helpers import call, error_of, ids, sign_in
 
 pytestmark = pytest.mark.db
 

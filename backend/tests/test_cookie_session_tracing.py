@@ -17,7 +17,7 @@ from app.services.csrf import read_csrf_token
 from app.services.logout import logout_refresh_session
 from app.services.refresh import RefreshRace, RefreshUnavailable, rotate_refresh_session
 from app.services.refresh_sessions import LockedRefreshLineage
-from test_cookie_session_api import api as api
+from cookie_session_api_helpers import api as api
 
 OUTCOMES = {
     "csrf": "csrf_read",

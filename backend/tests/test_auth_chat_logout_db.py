@@ -22,13 +22,13 @@ from app.models.conversation import Message
 from app.models.refresh_session import RefreshSession
 from app.models.user import User
 from app.security.session_values import create_refresh_digest
-from test_auth_chat_boundaries_db import (
+from auth_chat_boundary_helpers import (
     boundary_database as boundary_database,
     database_state,
     members as members,
 )
-from test_auth_chat_db import ORIGIN, bearer
-from test_auth_chat_events_db import (
+from auth_chat_helpers import ORIGIN, bearer
+from auth_chat_event_helpers import (
     limits,
     live_api as live_api,
     reservation_states,

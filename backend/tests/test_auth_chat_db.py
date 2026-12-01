@@ -7,7 +7,6 @@ The app's chat job worker runs, so a queued question is answered as in service (
 
 import time
 from unittest.mock import patch
-from uuid import uuid4
 
 from fastapi.testclient import TestClient
 import pytest
@@ -18,9 +17,15 @@ from app.models.chat_job import ChatJob, ChatQueueMember, ConversationHold
 from app.models.conversation import Conversation, Message
 from app.models.quota import ChatQuota, QuotaReservation
 
+from auth_chat_helpers import (
+    BASE_URL,
+    ORIGIN,
+    bearer,
+    create_conversation,
+    register_and_login,
+)
+
 pytestmark = pytest.mark.db
-ORIGIN = {"Origin": "http://127.0.0.1:5173"}
-BASE_URL = "http://127.0.0.1:8000"
 
 
 @pytest.fixture
@@ -32,32 +37,6 @@ def chat_database(committed_signup_sessions, auth_settings, monkeypatch):
     app = create_app(auth_settings)
     with patch("app.db._session_factory", factory):
         yield app, factory
-
-
-def bearer(token):
-    return {"Authorization": f"Bearer {token}"}
-
-
-def register_and_login(client):
-    body = {"email": f"chat-{uuid4().hex}@example.test", "password": "fixture-only-password"}
-    from app.db import get_session_factory
-    from signup_helpers import verified_body
-
-    with get_session_factory()() as proof_session:
-        verified = verified_body(proof_session, body)
-        proof_session.commit()
-    registered = client.post("/api/auth/register", json=verified, headers=ORIGIN)
-    assert registered.status_code == 201
-    logged_in = client.post("/api/auth/login", json=body, headers=ORIGIN)
-    assert logged_in.status_code == 200
-    assert logged_in.json()["user"]["id"] == registered.json()["user"]["id"]
-    return body, logged_in.json()
-
-
-def create_conversation(client, access):
-    response = client.post("/api/conversations", json={}, headers=bearer(access))
-    assert response.status_code == 201
-    return response.json()["conversation"]["id"]
 
 
 def send_mock_question(client, access, conversation_id):

@@ -14,7 +14,7 @@ from app.security.session_values import create_refresh_digest
 from app.security.tokens import issue_access_token, issue_refresh_token
 from app.services.logout import logout_refresh_session
 from app.services.refresh import InvalidRefresh, RefreshUnavailable
-from test_refresh_rotation import rotation as rotation
+from refresh_helpers import rotation as rotation
 
 MODULE = "app.services.logout"
 
