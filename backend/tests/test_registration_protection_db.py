@@ -27,6 +27,7 @@ from app.security.settings import RegistrationLimitSettings
 pytestmark = pytest.mark.db
 PATH = "/api/auth/register"
 PASSWORD = "fixture-only-password"
+_proof_sessions = None
 
 
 class HashProbe:
@@ -54,8 +55,22 @@ class HashProbe:
                 self.active -= 1
 
 
+@pytest.fixture(autouse=True)
+def fixture_proofs(committed_signup_sessions, monkeypatch):
+    monkeypatch.setattr(
+        __import__(__name__, fromlist=["_proof_sessions"]), "_proof_sessions", committed_signup_sessions, raising=False
+    )
+
+
 def body(email=None):
-    return {"email": email or f"protection-{uuid4().hex}@example.test", "password": PASSWORD}
+    from signup_helpers import verified_body
+
+    with _proof_sessions() as session:
+        candidate = verified_body(
+            session, {"email": email or f"protection-{uuid4().hex}@example.test", "password": PASSWORD}
+        )
+        session.commit()
+    return candidate
 
 
 def assert_counts(sessions, expected):
@@ -231,8 +246,8 @@ def test_disconnected_client_does_not_release_running_hash(committed_signup_sess
                 assert_counts(committed_signup_sessions, 1)
                 # A lost response can still have committed. A retry must not create a second account.
                 duplicate = client.post(PATH, json=candidate, headers={"Origin": origin})
-                assert duplicate.status_code == 409
-                assert duplicate.json()["error"]["code"] == "local_email_exists"
+                assert duplicate.status_code == 400
+                assert duplicate.json()["error"]["code"] == "email_verification_invalid"
                 assert "set-cookie" not in duplicate.headers
                 assert client.post(PATH, json=body(), headers={"Origin": origin}).status_code == 201
                 assert_counts(committed_signup_sessions, 2)

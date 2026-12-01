@@ -9,6 +9,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from signup_test_mailbox import signup_mailbox
 from urllib.parse import parse_qs, quote, urlsplit
 from uuid import uuid4
 
@@ -312,7 +313,7 @@ def run_checked(url: str) -> None:
         register_models()
         initialize_with_engine(engine.execution_options(schema_translate_map={None: schema}))
 
-        with TemporaryDirectory(prefix="issue54-") as temporary:
+        with TemporaryDirectory(prefix="issue54-") as temporary, signup_mailbox() as (mail_settings, mailbox):
             temp = Path(temporary)
             control_dir = temp / "control"
             control_dir.mkdir()
@@ -335,8 +336,9 @@ def run_checked(url: str) -> None:
             api_env = {
                 **local.command_env(),
                 **local.e2e_auth_env(),
+                **mail_settings,
                 # One E2E API process creates more fixture accounts than the default registration cap.
-                "AUTH_REGISTER_LIMIT": "100",
+                "AUTH_REGISTER_LIMIT": "1000",
                 "DATABASE_URL": url,
                 "S54_SCHEMA": schema,
                 "S54_CONTROL_DIR": str(control_dir),
@@ -385,6 +387,7 @@ def run_checked(url: str) -> None:
             browser_env = {
                 **local.command_env(),
                 "E2E_ORIGIN": web_origin,
+                "E2E_SIGNUP_MAILBOX": mailbox,
                 "S54_PROBE_URL": f"http://127.0.0.1:{probe.server_port}",
                 "S54_CONTROL_DIR": str(control_dir),
                 "S54_EVIDENCE_FILE": str(evidence_file),

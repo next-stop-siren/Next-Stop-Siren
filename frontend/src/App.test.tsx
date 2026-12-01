@@ -81,7 +81,8 @@ test('로그인 모달에서 회원가입 탭으로 전환할 수 있다', async
   // 가입 API는 이메일·비밀번호만 받으므로 이름 입력을 요구하지 않는다.
   expect(screen.queryByRole('textbox', { name: '이름' })).toBeNull()
   expect(screen.getByLabelText('이메일')).toBeTruthy()
-  expect(screen.getByLabelText('비밀번호')).toBeTruthy()
+  expect(screen.queryByLabelText('비밀번호')).toBeNull()
+  expect(screen.getByRole('button', { name: '확인 메일 보내기' })).toBeTruthy()
 
   fetchSpy.mockRestore()
 })

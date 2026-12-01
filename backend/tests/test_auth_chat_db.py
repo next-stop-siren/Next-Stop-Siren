@@ -40,7 +40,13 @@ def bearer(token):
 
 def register_and_login(client):
     body = {"email": f"chat-{uuid4().hex}@example.test", "password": "fixture-only-password"}
-    registered = client.post("/api/auth/register", json=body, headers=ORIGIN)
+    from app.db import get_session_factory
+    from signup_helpers import verified_body
+
+    with get_session_factory()() as proof_session:
+        verified = verified_body(proof_session, body)
+        proof_session.commit()
+    registered = client.post("/api/auth/register", json=verified, headers=ORIGIN)
     assert registered.status_code == 201
     logged_in = client.post("/api/auth/login", json=body, headers=ORIGIN)
     assert logged_in.status_code == 200

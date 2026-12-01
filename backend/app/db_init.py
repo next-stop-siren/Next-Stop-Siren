@@ -1,9 +1,10 @@
-"""Create missing registered tables without modifying existing ones."""
+"""Create missing tables and transactionally install the additive email ownership guard."""
 
 from sqlalchemy.engine import Connection, Engine
 
 from app.db import Base, create_db_engine
 from app.models import register_models
+from app.email_schema import migrate_email_guard
 
 
 def initialize_schema(url: str) -> int:
@@ -21,5 +22,11 @@ def initialize_schema(url: str) -> int:
 def initialize_with_engine(engine: Engine | Connection) -> int:
     """Testable initialization of the registered application metadata."""
     register_models()
-    Base.metadata.create_all(engine)
+    if isinstance(engine, Engine):
+        with engine.begin() as connection:
+            Base.metadata.create_all(connection)
+            migrate_email_guard(connection)
+    else:
+        Base.metadata.create_all(engine)
+        migrate_email_guard(engine)
     return len(Base.metadata.tables)

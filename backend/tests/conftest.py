@@ -18,6 +18,8 @@ from app.models import register_models
 from app.models.auth_identity import AuthIdentity
 from app.models.refresh_session import RefreshSession
 from app.models.user import User
+from app.models.email_verification import EmailClaim, EmailVerification
+from app.email_schema import migrate_email_guard
 from app.security.settings import AuthSettings, GoogleSettings
 from auth_helpers import load_auth_cases
 from db_guard import guarded_live_url
@@ -181,7 +183,11 @@ def committed_signup_sessions():
         with engine.begin() as connection:
             connection.execute(CreateSchema(schema))
         created = True
-        User.metadata.create_all(scoped, tables=[User.__table__, RefreshSession.__table__])
+        User.metadata.create_all(
+            scoped, tables=[User.__table__, RefreshSession.__table__, EmailClaim.__table__, EmailVerification.__table__]
+        )
+        with scoped.begin() as connection:
+            migrate_email_guard(connection)
         yield sessionmaker(bind=scoped, autoflush=False, expire_on_commit=False)
     finally:
         try:
@@ -203,7 +209,18 @@ def committed_google_sessions():
         with engine.begin() as connection:
             connection.execute(CreateSchema(schema))
         created = True
-        User.metadata.create_all(scoped, tables=[User.__table__, AuthIdentity.__table__, RefreshSession.__table__])
+        User.metadata.create_all(
+            scoped,
+            tables=[
+                User.__table__,
+                AuthIdentity.__table__,
+                RefreshSession.__table__,
+                EmailClaim.__table__,
+                EmailVerification.__table__,
+            ],
+        )
+        with scoped.begin() as connection:
+            migrate_email_guard(connection)
         yield sessionmaker(bind=scoped, autoflush=False, expire_on_commit=False)
     finally:
         try:

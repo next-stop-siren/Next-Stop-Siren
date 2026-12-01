@@ -195,13 +195,15 @@ test.describe('로그인 모달 키보드 동작', () => {
     await expect(emailInput).toBeFocused()
   })
 
-  test('회원가입 모드는 이름 입력 없이 이메일·비밀번호만 요구한다', async ({ page }) => {
+  test('회원가입 첫 단계는 이름·비밀번호 없이 이메일 확인부터 요구한다', async ({ page }) => {
     await page.goto('/')
     await page.getByRole('button', { name: '로그인', exact: true }).click()
     const dialog = page.getByRole('dialog')
     await dialog.getByRole('button', { name: '회원가입' }).click()
 
     await expect(dialog.getByLabel('이름')).toHaveCount(0)
-    await expect(dialog.locator('input[required]')).toHaveCount(2)
+    await expect(dialog.locator('input[required]')).toHaveCount(1)
+    await expect(dialog.getByLabel('비밀번호')).toHaveCount(0)
+    await expect(dialog.getByRole('button', { name: '확인 메일 보내기' })).toBeVisible()
   })
 })

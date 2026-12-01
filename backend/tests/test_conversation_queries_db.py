@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.models.conversation import Conversation, Message
 from app.models.user import User
+from signup_helpers import seed_legacy_users
 from app.repositories import conversations as repository
 
 pytestmark = pytest.mark.db
@@ -68,9 +69,11 @@ def add_exchange(session, conversation_id, request_key, content, status="complet
 
 @pytest.fixture
 def seeded(session):
-    """Two users with the same email; the second user's conversation sits between the first user's."""
-    local = save(session, User(email="a@example.test", password_hash="fake-hash"))
-    google = save(session, User(email="a@example.test"))
+    """Legacy same-email owners retain separate conversations after the guard migration."""
+    local_user = User(email="a@example.test", password_hash="fake-hash")
+    google_user = User(email="a@example.test")
+    seed_legacy_users(session, local_user, google_user)
+    local, google = local_user.id, google_user.id
     first = save(session, Conversation(user_id=local))
     other = save(session, Conversation(user_id=google))
     empty = save(session, Conversation(user_id=local))

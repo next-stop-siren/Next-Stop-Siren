@@ -62,8 +62,9 @@ def real_registration_client(auth_settings):
     access = IssuedToken("private-access-token", "access", "fixture-access-jti", now, now + timedelta(minutes=15))
     refresh = IssuedToken("private-refresh-token", "refresh", "fixture-refresh-jti", now, now + timedelta(days=14))
     with (
+        patch("app.services.registration.consume_verification"),
         patch("app.services.registration.hash_password", return_value="private-hash"),
-        patch("app.services.registration.find_local_user_by_email", return_value=None),
+        patch("app.services.registration.find_email_claim", return_value=None),
         patch("app.services.registration.add_local_user", return_value=user),
         patch("app.services.registration.issue_access_token", return_value=access),
         patch("app.services.registration.issue_refresh_token", return_value=refresh),
@@ -75,7 +76,7 @@ def real_registration_client(auth_settings):
 @pytest.mark.parametrize(
     "stage,target,kind",
     [
-        ("email_lookup", "find_local_user_by_email", OperationalError),
+        ("email_lookup", "find_email_claim", OperationalError),
         ("user_insert", "add_local_user", IntegrityError),
         ("refresh_session", "add_initial_refresh_session", OperationalError),
         ("commit", None, OperationalError),

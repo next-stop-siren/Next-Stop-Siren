@@ -132,10 +132,10 @@ def test_schema_types_identity_defaults_and_constraints(orm_test_connection):
     assert "desc" in session_index["column_sorting"]["expires_at"]
 
 
-def test_local_and_google_accounts_with_same_email_are_separate(orm_test_session, users):
+def test_new_local_and_google_accounts_reject_same_email(orm_test_session, users):
     local = users[0]
-    google = User(email=local.email)
-    another_google = User(email=local.email)
+    google = User(email=f"google-{uuid4().hex}@example.test")
+    another_google = User(email=f"other-google-{uuid4().hex}@example.test")
     orm_test_session.add_all([google, another_google])
     orm_test_session.flush()
     google_identity = identity(google.id)
@@ -147,8 +147,12 @@ def test_local_and_google_accounts_with_same_email_are_separate(orm_test_session
     assert google.created_at.tzinfo is not None
     assert google_identity.provider == "google"
     assert google_identity.created_at.tzinfo is not None
-    with rejected(orm_test_session, "23505", "users_local_email_uq"):
-        orm_test_session.add(User(email=local.email.upper(), password_hash="fixture-only-hash"))
+    # The claim guard now rejects new same-email users across both provider types.
+    # Keep real INSERT/savepoint failures rather than weakening uniqueness coverage.
+    for existing in (local, google, another_google):
+        for password_hash in (None, "fixture-only-hash"):
+            with rejected(orm_test_session, "23505", "email_claims_pkey"):
+                orm_test_session.add(User(email=existing.email.upper(), password_hash=password_hash))
 
 
 @pytest.mark.parametrize(
@@ -342,7 +346,7 @@ def test_empty_schema_initialization_preserves_existing_tables(orm_test_connecti
                 initialize_with_engine(translated)
                 assert session.get(AuthIdentity, record.id).user_id == user.id
                 assert session.get(RefreshSession, token.id).token_digest == token.token_digest
-                with rejected(session, "23505", "users_local_email_uq"):
+                with rejected(session, "23505", "email_claims_pkey"):
                     session.add(User(email=user.email.upper(), password_hash="fixture-only-hash"))
                 with rejected(session, "23514", "refresh_sessions_digest_length_check"):
                     session.add(refresh(user.id, token_digest=b"short"))

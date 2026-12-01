@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import func, select
 
 from app.models.user import User
+from signup_helpers import seed_legacy_users
 from app.schemas.auth import LoginRequest
 from app.security.passwords import hash_password
 from app.security.login_limits import LoginFailureLimiter, LoginRateLimited
@@ -24,12 +25,13 @@ def password_hash() -> str:
     return hash_password("fixture-only-password")
 
 
-def test_case_insensitive_local_lookup_preserves_separate_google_user(orm_test_session, password_hash: str) -> None:
+def test_case_insensitive_local_lookup_preserves_legacy_separate_google_user(
+    orm_test_session, password_hash: str
+) -> None:
     email = f"login-{uuid4().hex}@example.test"
     local = User(email=email, password_hash=password_hash)
     google = User(email=email, password_hash=None)
-    orm_test_session.add_all([google, local])
-    orm_test_session.flush()
+    seed_legacy_users(orm_test_session, google, local)
 
     body = LoginRequest(email=f" {email.upper()} ", password="fixture-only-password")
     result = authenticate_local_user(body, orm_test_session)

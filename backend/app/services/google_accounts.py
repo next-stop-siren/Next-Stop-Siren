@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.models.auth_identity import AuthIdentity
 from app.models.user import User
+from app.email_schema import EmailGuardMissing, require_email_guard
 from app.observability import FailureDetails, FailureStage
 from app.repositories.auth_identities import add_google_identity, find_google_identity
 from app.repositories.users import add_google_user, find_user_for_update
@@ -56,6 +57,7 @@ def get_or_create_google_user(identity: VerifiedGoogleIdentity, session: Session
         if stored is not None:
             stage = "user_lock"
             return _existing_google_user(identity, stored, session)
+        require_email_guard(session)
         try:
             with session.begin_nested():
                 stage = "user_insert"
@@ -66,7 +68,7 @@ def get_or_create_google_user(identity: VerifiedGoogleIdentity, session: Session
             # Do not mistake violations of other constraints for a concurrent login.
             if not (
                 isinstance(exc.orig, UniqueViolation)
-                and exc.orig.diag.constraint_name == "auth_identities_issuer_subject_uq"
+                and exc.orig.diag.constraint_name in {"auth_identities_issuer_subject_uq", "email_claims_pkey"}
             ):
                 raise
             stage = "google_identity_lookup"
@@ -78,5 +80,5 @@ def get_or_create_google_user(identity: VerifiedGoogleIdentity, session: Session
             stage = "user_lock"
             return _existing_google_user(identity, stored, session)
         return GoogleUserResult(user=user, created=True)
-    except SQLAlchemyError as exc:
+    except (SQLAlchemyError, EmailGuardMissing) as exc:
         raise GoogleAccountUnavailable(failure=FailureDetails.from_exception(stage, exc)) from None

@@ -414,3 +414,9 @@ macOS(Colima) 실행과 독립 검토자 재현은 아직 없다. 증거 디렉�
 - #105의 교체 후 실패·이전 DB 복귀 절차는 병합됐고 [11/20 격리 독립 검증](https://github.com/next-stop-siren/Next-Stop-Siren/issues/75#issuecomment-7026821519)과 [11/22 수정 재검토](https://github.com/next-stop-siren/Next-Stop-Siren/issues/75#issuecomment-7071685558)가 완료됐다. 이전 실패 재현을 미해결로 되돌리거나 이번 최신 main에서 재실행했다고 주장하지 않는다. 이것은 #75 전체 운영 완료가 아니다.
 - `deploy-gates.json`의 `data_recovery` 증거·승인과 #76 인계는 실제 source·범위·수행자·시각·남은 조건을 Owner가 대조한다. 독립 운영 확인자는 해당 변경 구현자와 분리한다.
 - 대량 데이터·t2.micro의 CPU credit·메모리·디스크·백업/복원 시간은 #76의 실제 운영 측정으로 남는다. [로컬 3인 mock 리허설](README.md#76-로컬-3인-mock-리허설-2026-11-25)은 EC2 부하나 운영 복원의 대체 증거가 아니다.
+
+## 이메일 소유 확인 스키마 (B71-OBS-064)
+
+현재 앱의 점검·백업 테이블은 12개로 `email_claims`와 `email_verifications`를 포함한다. 기존 10개 DB의 precheck는 `needs_email_ownership_migration`으로 보고하며, 기존 사용자·세션·Google 신원·대화를 병합·삭제하지 않는 [명시적 이메일 스키마 이행](../docs/04-reference/database.md#이메일-소유-확인-스키마기존-db-이행-b71-obs-064)을 먼저 준비한다. 변경 전 백업·복원 확인, 쓰기 중지와 기존 운영 승인은 그대로 적용한다. 원문 확인 코드와 비밀번호는 백업 대상 행에 존재하지 않지만 이메일 비교 키와 코드 digest도 민감 자료이므로 기존 암호화·접근 제한을 유지한다. 복구 도구는 새 테이블의 행 수·해시도 검증한다. 과거 백업은 그대로 보존하고 복원한 DB에 새 쓰기를 열기 전에 가드/테이블 점검과 이행을 실행한다.
+
+비대화형 `verify-pilot-readiness`는 계속 readiness·guest 401·화면 산출물만 읽고 메일을 보내지 않는다. 로컬 이미지 smoke는 소유한 합성 DB에 테스트 확인 증명을 넣고 최종 가입 서비스를 통과하며, 실제 SMTP 전송은 별도 loopback 테스트로 검증한다. 운영 메일 검증을 이 검사로 대체하지 않는다.

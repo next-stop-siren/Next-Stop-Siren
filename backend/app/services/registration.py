@@ -1,10 +1,14 @@
 """Store a local user and initial refresh session as one transaction."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
+import hashlib
 
 from psycopg.errors import UniqueViolation
+from sqlalchemy import delete, exists, func, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from app.models.user import User
+from app.email_schema import EmailGuardMissing
 from sqlalchemy.orm import Session
 
 from app.observability import FailureDetails, FailureStage
@@ -13,7 +17,10 @@ from app.repositories.refresh_sessions import (
     delete_refresh_session,
     find_refresh_session_for_update,
 )
-from app.repositories.users import add_local_user, delete_user, find_local_user_by_email, find_user_for_update
+from app.repositories.users import add_local_user, delete_user, find_user_for_update
+from app.models.email_verification import EmailClaim, EmailVerification
+from app.repositories.users import find_email_claim, local_email_key
+from app.services.email_verification import consume_verification, VerificationInvalid
 from app.schemas.auth import PublicUser, RegisterRequest
 from app.security.passwords import PasswordHashError, hash_password
 from app.security.session_values import create_refresh_digest
@@ -40,6 +47,8 @@ class RegistrationResult:
     user: PublicUser
     access: IssuedToken
     refresh: IssuedToken
+    verification_digest: str | None = field(default=None, repr=False)
+    verification_sent_at: datetime | None = field(default=None, repr=False)
 
 
 def _rollback(session: Session, stage: FailureStage = "rollback") -> None:
@@ -53,12 +62,14 @@ def _rollback(session: Session, stage: FailureStage = "rollback") -> None:
 
 def register_local_user(request: RegisterRequest, session: Session, settings: AuthSettings) -> RegistrationResult:
     """가입 전용 DB 세션을 사용하며, HTTP 응답·쿠키는 별도로 처리한다."""
-    stage: FailureStage = "password_hash"
+    stage: FailureStage = "email_lookup"
     try:
-        # 트랜잭션 시작 전에 비밀번호를 해싱한다.
+        proof_sent_at = consume_verification(request.email, request.verification_token, session)
+        stage = "password_hash"
+        # Hash only after ownership proof; never activate another applicant's stored password.
         password_hash = hash_password(request.password)
         stage = "email_lookup"
-        if find_local_user_by_email(session, request.email) is not None:
+        if find_email_claim(session, request.email) is not None:
             raise LocalEmailExists("이미 가입된 로컬 이메일입니다.")
         stage = "user_insert"
         user = add_local_user(session, request.email, password_hash)
@@ -75,16 +86,31 @@ def register_local_user(request: RegisterRequest, session: Session, settings: Au
             refresh.expires_at,
         )
         # 커밋 후 DB 재조회 없이 반환하도록 미리 응답 정보를 만든다.
-        result = RegistrationResult(user=PublicUser.model_validate(user), access=access, refresh=refresh)
+        result = RegistrationResult(
+            user=PublicUser.model_validate(user),
+            access=access,
+            refresh=refresh,
+            verification_digest=hashlib.sha256(request.verification_token.encode()).hexdigest(),
+            verification_sent_at=proof_sent_at,
+        )
         stage = "commit"
         session.commit()
         return result
+    except VerificationInvalid:
+        _rollback(session)
+        raise
+    except EmailGuardMissing:
+        _rollback(session)
+        raise RegistrationUnavailable("가입 저장을 완료할 수 없습니다.") from None
     except LocalEmailExists:
         _rollback(session)
         raise
     except IntegrityError as exc:
         _rollback(session)
-        if isinstance(exc.orig, UniqueViolation) and exc.orig.diag.constraint_name == "users_local_email_uq":
+        if isinstance(exc.orig, UniqueViolation) and exc.orig.diag.constraint_name in {
+            "users_local_email_uq",
+            "email_claims_pkey",
+        }:
             raise LocalEmailExists("이미 가입된 로컬 이메일입니다.") from None
         raise RegistrationUnavailable(
             "가입 저장을 완료할 수 없습니다.", failure=FailureDetails.from_exception(stage, exc)
@@ -124,6 +150,22 @@ def cancel_registration(result: RegistrationResult, session: Session, settings: 
         # 세션을 먼저 지우며, 다른 참조가 있으면 전체 삭제를 롤백한다.
         delete_refresh_session(session, refresh)
         delete_user(session, user)
+        session.flush()
+        key = local_email_key(session, result.user.email)
+        session.execute(
+            delete(EmailClaim).where(
+                EmailClaim.email_key == key, ~exists(select(User.id).where(func.lower(User.email) == key))
+            )
+        )
+        proof = session.get(EmailVerification, key, with_for_update=True)
+        if (
+            proof is not None
+            and proof.token_digest is None
+            and proof.attempts < 5
+            and result.verification_digest is not None
+            and proof.sent_at == result.verification_sent_at
+        ):
+            proof.token_digest = result.verification_digest
         session.commit()
     except RegistrationUnavailable:
         _rollback(session, "compensation_rollback")

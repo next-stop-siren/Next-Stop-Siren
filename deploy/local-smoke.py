@@ -366,7 +366,27 @@ def main() -> int:
         assert status == 404 and "application/json" in dict(headers).get("Content-Type", "")
         passed("tls_nginx_syntax_spa_asset404_api404")
         account = {"email": "smoke-" + nonce + "@example.test", "password": secrets.token_urlsafe(24)}
-        status, headers, data = request("POST", "/api/auth/register", account)
+        # This disposable image smoke seeds a synthetic mailbox proof; real SMTP delivery is tested locally.
+        # Send fixtures over stdin so addresses/proof never appear in recorded command argv or output.
+        proof = secrets.token_urlsafe(32)
+        fixture = json.dumps({**account, "verification_token": proof})
+        seed = """import json,sys,hashlib
+from datetime import datetime,timedelta,timezone
+from app.db import get_session_factory
+from app.models.email_verification import EmailVerification
+try:
+    data=json.loads(""" + repr(fixture) + """)
+    now=datetime.now(timezone.utc)
+    with get_session_factory()() as session:
+        session.add(EmailVerification(email_key=data['email'].lower(),
+            token_digest=hashlib.sha256(data['verification_token'].encode()).hexdigest(),
+            expires_at=now+timedelta(minutes=10),sent_at=now,window_started=now,sends=1,attempts=0))
+        session.commit()
+except Exception:
+    raise SystemExit(1)
+"""
+        run(compose + ["exec", "-T", "backend", "python", "-"], input_text=seed)
+        status, headers, data = request("POST", "/api/auth/register", {**account, "verification_token": proof})
         assert status == 201
         auth = json.loads(data)
         token, user_id = auth["access_token"], auth["user"]["id"]

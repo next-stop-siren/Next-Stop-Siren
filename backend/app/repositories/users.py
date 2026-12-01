@@ -4,6 +4,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.user import User
+from app.models.email_verification import EmailClaim
 
 
 def find_user_by_id(session: Session, user_id: int) -> User | None:
@@ -21,9 +22,13 @@ def local_email_key(session: Session, email: str) -> str:
 
 def find_local_user_by_email(session: Session, email: str) -> User | None:
     """Google 전용 계정은 로컬 이메일 중복에서 제외한다."""
-    return session.scalar(
-        select(User).where(User.password_hash.is_not(None), func.lower(User.email) == func.lower(email))
+    matches = list(
+        session.scalars(
+            select(User).where(User.password_hash.is_not(None), func.lower(User.email) == func.lower(email)).limit(2)
+        )
     )
+    # A pre-constraint legacy DB may contain multiple local accounts. Never pick an arbitrary owner.
+    return matches[0] if len(matches) == 1 else None
 
 
 def add_local_user(session: Session, email: str, password_hash: str) -> User:
@@ -52,3 +57,8 @@ def find_user_for_update(session: Session, user_id: int) -> User | None:
 def delete_user(session: Session, user: User) -> None:
     """사용자 삭제를 예약하며 커밋은 호출자가 담당한다."""
     session.delete(user)
+
+
+def find_email_claim(session: Session, email: str) -> EmailClaim | None:
+    """Check cross-provider occupancy using the same database normalization."""
+    return session.get(EmailClaim, local_email_key(session, email))

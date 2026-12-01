@@ -263,7 +263,7 @@ curl -f http://127.0.0.1:8000/api/ready    # {"status":"ready"}
 
 | 순서 | Swagger에서 실행 | 기대 결과 |
 | --- | --- | --- |
-| 1 가입 | `POST /api/auth/register` → Try it out → 아래 가입 본문 | 새 로컬 이메일 `201`; 같은 이메일 재가입 `409 local_email_exists` |
+| 1 가입 | SMTP와 스키마 이행 뒤 `/api/auth/register/email`에 이메일만 전송, 받은 코드와 새 비밀번호를 `/api/auth/register`에 제출 | 메일 요청 `202`, 최종 가입 `201`; 코드 없음·만료·재사용 `400 email_verification_invalid`, 기존 계정은 로그인 사용 |
 | 2 로그인 | `POST /api/auth/login`, 같은 이메일·비밀번호 | `200`, `user`·`access_token`·`csrf_token`; 브라우저에 refresh·CSRF 쿠키 설정 |
 | 3 인증 | Authorize → AccessBearer에 access 문자열만 입력 → `GET /api/me` | Bearer 접두사 자동 추가, 같은 사용자 정보와 `200` |
 | 4 대화 생성 | `POST /api/conversations`, 본문 `{}` | `201`, `conversation.id` 기록 |
@@ -274,7 +274,7 @@ curl -f http://127.0.0.1:8000/api/ready    # {"status":"ready"}
 
 질문은 접수 뒤 서버의 대기열 실행기가 답한다. 새 질문을 직전 접수 뒤 10초 안에 또 보내면 `429 attempt_too_soon`이며 `Retry-After` 초만큼 기다린다.
 
-가입·로그인 본문 예시다. 아직 쓰지 않은 가짜 이메일로 바꾼다. 비밀번호는 12~128자·UTF-8 1024바이트 이하다.
+로그인 본문 예시다. 신규 가입은 먼저 서버의 로컬 테스트 SMTP 수신함을 구성하고 `/api/auth/register/email`로 이메일만 보내 받은 코드를 아래 본문에 `verification_token`으로 추가한다. 실제 외부 주소로는 승인 없이 메일을 보내지 않는다. 비밀번호는 12~128자·UTF-8 1024바이트 이하다.
 
 ```json
 {"email":"local-demo@example.test","password":"local-demo-password-2026"}

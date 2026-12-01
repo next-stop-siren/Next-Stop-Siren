@@ -15,7 +15,8 @@ from app.schemas.auth import RegisterRequest
 from app.security.passwords import PasswordHashError, verify_password
 from app.security.session_values import create_refresh_digest
 from app.security.tokens import TokenIssueError
-from app.services.registration import LocalEmailExists, RegistrationUnavailable, register_local_user
+from app.services.registration import LocalEmailExists, RegistrationUnavailable
+from signup_helpers import register_verified_user as register_local_user
 
 pytestmark = pytest.mark.db
 
@@ -75,16 +76,16 @@ def test_case_and_trim_duplicate_does_not_create_another_session(orm_test_sessio
     assert verify_password(signup_input.password, orm_test_session.get(User, int(first.user.id)).password_hash)
 
 
-def test_google_account_with_same_email_remains_separate(orm_test_session, auth_settings, signup_input) -> None:
+def test_google_account_with_same_email_blocks_new_local_account(orm_test_session, auth_settings, signup_input) -> None:
     google = User(email=signup_input.email, password_hash=None)
     orm_test_session.add(google)
     orm_test_session.flush()
     google_id = google.id
     orm_test_session.add(AuthIdentity(user_id=google_id, issuer="https://accounts.google.com", subject=uuid4().hex))
     orm_test_session.commit()
-    result = register_local_user(signup_input, orm_test_session, auth_settings)
-    assert int(result.user.id) != google_id
-    assert user_count(orm_test_session, signup_input.email) == 2
+    with pytest.raises(LocalEmailExists):
+        register_local_user(signup_input, orm_test_session, auth_settings)
+    assert user_count(orm_test_session, signup_input.email) == 1
     assert orm_test_session.get(User, google_id).password_hash is None
     assert orm_test_session.scalar(select(AuthIdentity.user_id).where(AuthIdentity.user_id == google_id)) == google_id
 
@@ -92,7 +93,7 @@ def test_google_account_with_same_email_remains_separate(orm_test_session, auth_
 def test_final_unique_index_handles_a_missed_precheck(orm_test_session, auth_settings, signup_input) -> None:
     register_local_user(signup_input, orm_test_session, auth_settings)
     sessions_before = refresh_count(orm_test_session)
-    with patch("app.services.registration.find_local_user_by_email", return_value=None):
+    with patch("app.services.registration.find_email_claim", return_value=None):
         with pytest.raises(LocalEmailExists):
             register_local_user(signup_input, orm_test_session, auth_settings)
     assert user_count(orm_test_session, signup_input.email) == 1
@@ -149,8 +150,9 @@ def test_failure_before_commit_rolls_back_flushed_rows(orm_test_session, auth_se
 def test_database_query_failure_is_safe_and_leaves_session_usable(
     orm_test_session, auth_settings, signup_input
 ) -> None:
-    with patch.object(
-        orm_test_session, "scalar", side_effect=OperationalError("private SQL", None, RuntimeError("private"))
+    with patch(
+        "app.services.registration.find_email_claim",
+        side_effect=OperationalError("private SQL", None, RuntimeError("private")),
     ):
         with pytest.raises(RegistrationUnavailable) as caught:
             register_local_user(signup_input, orm_test_session, auth_settings)

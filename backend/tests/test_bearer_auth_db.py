@@ -13,7 +13,7 @@ from app.models.conversation import Conversation, Message
 from app.models.user import User
 from app.schemas.auth import RegisterRequest
 from app.security.tokens import issue_access_token
-from app.services.registration import register_local_user
+from signup_helpers import register_verified_user as register_local_user
 
 pytestmark = pytest.mark.db
 ORIGIN = {"Origin": "http://127.0.0.1:5173"}

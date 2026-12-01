@@ -21,6 +21,8 @@ from app.models.user import User
 from app.security.session_values import create_refresh_digest
 from app.security.tokens import verify_refresh_token
 
+from signup_helpers import post_verified
+
 pytestmark = pytest.mark.db
 ORIGIN = "http://127.0.0.1:5173"
 
@@ -80,7 +82,7 @@ def test_local_entry_through_logout_keeps_absolute_expiry_and_secrets_out_of_log
         TestClient(create_app(auth_settings), base_url="http://127.0.0.1:8000", client=("192.0.2.1", 123)) as client,
         caplog.at_level(logging.INFO),
     ):
-        registered = client.post("/api/auth/register", json=credentials, headers={"Origin": ORIGIN})
+        registered = post_verified(client, credentials, headers={"Origin": ORIGIN})
         assert registered.status_code == 201
         secrets.extend(
             [registered.cookies["refresh_token"], registered.json()["access_token"], registered.json()["csrf_token"]]
@@ -163,7 +165,7 @@ def test_refresh_failure_recovers_through_retry_or_relogin(committed_signup_sess
         patch("app.db._session_factory", factory),
         TestClient(create_app(auth_settings), base_url="http://127.0.0.1:8000", client=("192.0.2.1", 123)) as client,
     ):
-        registered = client.post("/api/auth/register", json=credentials, headers={"Origin": ORIGIN})
+        registered = post_verified(client, credentials, headers={"Origin": ORIGIN})
         assert registered.status_code == 201
         user_id = registered.json()["user"]["id"]
         old_cookie = client.cookies["refresh_token"]

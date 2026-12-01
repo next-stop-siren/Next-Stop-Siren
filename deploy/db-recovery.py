@@ -26,6 +26,8 @@ ROOT = Path(__file__).resolve().parents[1]
 # Registered product tables (app.models.register_models) and the key that orders their rows.
 TABLES = {
     "users": "id",
+    "email_claims": "email_key",
+    "email_verifications": "email_key",
     "auth_identities": "id",
     "refresh_sessions": "id",
     "conversations": "id",
@@ -162,6 +164,8 @@ def classify(snapshot: dict) -> str:
     present = set(snapshot["tables"])
     if not present:
         return "empty_use_db_init"
+    if present == set(TABLES) - {"email_claims", "email_verifications"}:
+        return "needs_email_ownership_migration"
     if present != set(TABLES):
         return "partial_stop"
     if FK_NAME in snapshot["constraints"]:

@@ -57,7 +57,9 @@ class _LocalCredentialsRequest(BaseModel):
 
 
 class RegisterRequest(_LocalCredentialsRequest):
-    """로컬 가입 입력. 비밀번호는 입력한 그대로 유지한다."""
+    """Final password supplied with email proof, never saved in the pending challenge."""
+
+    verification_token: StrictStr = Field(default="", max_length=128, pattern=r"^[A-Za-z0-9_-]*$", repr=False)
 
 
 class LoginRequest(_LocalCredentialsRequest):
@@ -129,3 +131,13 @@ class RefreshResponse(CsrfResponse):
     access_token: StrictStr = Field(repr=False)
     token_type: Literal["Bearer"] = "Bearer"
     expires_in: Literal[900] = 900
+
+
+class EmailVerificationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: StrictStr
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, value: str) -> str:
+        return _LocalCredentialsRequest.validate_email(value)

@@ -1,3 +1,4 @@
+import { signupWithMail } from './signup-mail.helpers'
 import { chooseMemberChat } from './member-home.helpers'
 import { expect, type Page, test } from '@playwright/test'
 
@@ -17,10 +18,7 @@ function uniqueEmail(name: string) {
 /** API로 가입한다. 응답의 refresh 쿠키가 브라우저 컨텍스트에 남아, 화면을 열면 세션을 복구해 바로 회원 화면이 된다. */
 async function signUp(page: Page, name: string) {
   const email = uniqueEmail(name)
-  const response = await page.request.post(`${ORIGIN}/api/auth/register`, {
-    headers: { Origin: ORIGIN },
-    data: { email, password: PASSWORD },
-  })
+  const response = await signupWithMail(page, ORIGIN, email, PASSWORD)
   expect(response.status()).toBe(201)
   return email
 }

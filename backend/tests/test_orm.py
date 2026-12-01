@@ -47,6 +47,8 @@ def test_product_registry_is_repeatable_without_test_models():
         "chat_quota_reservations",
         "chat_quotas",
         "conversations",
+        "email_claims",
+        "email_verifications",
         "messages",
         "refresh_sessions",
         "users",

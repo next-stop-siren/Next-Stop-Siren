@@ -12,7 +12,7 @@ type AuthContextValue = {
   user: PublicUser | null
   accessToken: string | null
   login: (email: string, password: string) => Promise<void>
-  register: (email: string, password: string) => Promise<void>
+  register: (email: string, password: string, verificationToken?: string) => Promise<void>
   logout: () => Promise<void>
   retryLogout: () => Promise<void>
   logoutError: boolean
@@ -184,9 +184,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   )
 
   const register = useCallback(
-    async (email: string, password: string) => {
+    async (email: string, password: string, verificationToken?: string) => {
       const epoch = lifecycleEpochRef.current
-      const result = await enqueueMutation(() => apiRegister(email, password))
+      const result = await enqueueMutation(() => apiRegister(email, password, verificationToken))
       if (lifecycleEpochRef.current !== epoch) return
       applySession(result.access_token, result.csrf_token, result.user, result.expires_in, Date.now())
     },

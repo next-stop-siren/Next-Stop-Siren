@@ -64,6 +64,7 @@ test('회원가입 성공 시 onClose가 호출된다', async () => {
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
     const url = typeof input === 'string' ? input : input.toString()
     if (url === '/api/auth/csrf') return jsonResponse(401, errorBody('unauthenticated', '인증 필요'))
+    if (url === '/api/auth/register/email') return jsonResponse(202, { message: '확인 메일을 보냈습니다.' })
     if (url === '/api/auth/register') {
       return jsonResponse(200, {
         user: { id: 'u1', email: 'new@test.com', created_at: '2026-01-01T00:00:00Z' },
@@ -84,6 +85,8 @@ test('회원가입 성공 시 onClose가 호출된다', async () => {
 
   await user.click(screen.getByRole('button', { name: '회원가입' }))
   await user.type(screen.getByLabelText('이메일'), 'new@test.com')
+  await user.click(screen.getByRole('button', { name: '확인 메일 보내기' }))
+  await user.type(await screen.findByLabelText('이메일 확인 코드'), 'fixture-proof')
   await user.type(screen.getByLabelText('비밀번호'), 'password123456')
   const submitButton = document.querySelector('button[type="submit"]') as HTMLButtonElement
   await user.click(submitButton)
@@ -321,13 +324,17 @@ test.each([
   expect(document.activeElement).toBe(emailInput)
 })
 
-test('회원가입은 이름 없이 이메일·비밀번호만 보낸다', async () => {
+test('회원가입은 메일 확인 코드와 새 비밀번호를 최종 단계에만 보낸다', async () => {
   const user = userEvent.setup()
   let capturedBody: Record<string, unknown> | null = null
 
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = typeof input === 'string' ? input : input.toString()
     if (url === '/api/auth/csrf') return jsonResponse(401, errorBody('unauthenticated', '인증 필요'))
+    if (url === '/api/auth/register/email') {
+      expect(JSON.parse(init?.body as string)).toEqual({ email: 'new@test.com' })
+      return jsonResponse(202, { message: '확인 메일을 보냈습니다.' })
+    }
     if (url === '/api/auth/register') {
       capturedBody = JSON.parse((init?.body as string) ?? '{}')
       return jsonResponse(201, {
@@ -350,8 +357,58 @@ test('회원가입은 이름 없이 이메일·비밀번호만 보낸다', async
   await user.click(screen.getByRole('button', { name: '회원가입' }))
   expect(screen.queryByLabelText('이름')).toBeNull()
   await user.type(screen.getByLabelText('이메일'), 'new@test.com')
+  expect(screen.queryByLabelText('비밀번호')).toBeNull()
+  await user.click(screen.getByRole('button', { name: '확인 메일 보내기' }))
+  await user.type(await screen.findByLabelText('이메일 확인 코드'), 'fixture-proof')
   await user.type(screen.getByLabelText('비밀번호'), 'password123456')
   await user.click(document.querySelector('button[type="submit"]') as HTMLButtonElement)
 
-  await waitFor(() => expect(capturedBody).toEqual({ email: 'new@test.com', password: 'password123456' }))
+  await waitFor(() =>
+    expect(capturedBody).toEqual({
+      email: 'new@test.com',
+      password: 'password123456',
+      verification_token: 'fixture-proof',
+    }),
+  )
+})
+
+test('확인 메일 실패·만료·재전송 제한을 안내하고 이메일 변경으로 돌아간다', async () => {
+  const user = userEvent.setup()
+  let sends = 0
+  const onClose = vi.fn()
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = String(input)
+    if (url === '/api/auth/csrf') return jsonResponse(401, errorBody('unauthenticated', '인증 필요'))
+    if (url === '/api/auth/register/email') {
+      expect(JSON.parse(init?.body as string)).toEqual({ email: 'owner@test.com' })
+      sends++
+      if (sends === 1) return jsonResponse(503, errorBody('temporarily_unavailable', '메일을 보내지 못했습니다.'))
+      if (sends === 3) return jsonResponse(429, errorBody('registration_rate_limited', '60초 후 다시 시도해 주세요.'))
+      return jsonResponse(202, { message: '확인 메일을 보냈습니다.' })
+    }
+    if (url === '/api/auth/register')
+      return jsonResponse(400, errorBody('email_verification_invalid', '코드가 만료되었습니다.'))
+    throw new Error('Unexpected request')
+  })
+  render(
+    <AuthProvider>
+      <AuthModal onClose={onClose} />
+    </AuthProvider>,
+  )
+  await user.click(screen.getByRole('button', { name: '회원가입' }))
+  await user.type(screen.getByLabelText('이메일'), 'owner@test.com')
+  await user.click(screen.getByRole('button', { name: '확인 메일 보내기' }))
+  expect((await screen.findByRole('alert')).textContent).toBe('메일을 보내지 못했습니다.')
+  expect(screen.queryByLabelText('비밀번호')).toBeNull()
+  await user.click(screen.getByRole('button', { name: '확인 메일 보내기' }))
+  await user.type(await screen.findByLabelText('이메일 확인 코드'), 'expired-proof')
+  await user.type(screen.getByLabelText('비밀번호'), 'owner-new-password')
+  await user.click(screen.getByRole('button', { name: '확인하고 가입' }))
+  expect((await screen.findByRole('alert')).textContent).toBe('코드가 만료되었습니다.')
+  expect(onClose).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: '확인 메일 다시 보내기' }))
+  expect((await screen.findByRole('alert')).textContent).toBe('60초 후 다시 시도해 주세요.')
+  await user.click(screen.getByRole('button', { name: '이메일 변경' }))
+  expect(screen.queryByLabelText('이메일 확인 코드')).toBeNull()
+  expect(screen.queryByLabelText('비밀번호')).toBeNull()
 })

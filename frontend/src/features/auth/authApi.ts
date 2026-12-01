@@ -33,9 +33,12 @@ export type ApiErrorCode =
   | 'request_key_conflict'
   | 'conversation_busy'
   | 'refresh_race'
+  | 'email_verification_invalid'
   | 'local_email_exists'
   | 'validation_error'
   | 'rate_limited'
+  | 'registration_rate_limited'
+  | 'registration_busy'
   | 'provider_failed'
   | 'provider_timeout'
   | 'temporarily_unavailable'
@@ -123,12 +126,12 @@ async function requestJson<T>(url: string, init: RequestInit, timeoutMs: number 
 }
 
 // 로컬 이메일·비밀번호 가입. 브라우저가 Origin 헤더를 자동으로 붙인다.
-export async function register(email: string, password: string): Promise<AuthSuccessBody> {
+export async function register(email: string, password: string, verificationToken?: string): Promise<AuthSuccessBody> {
   return requestJson<AuthSuccessBody>('/api/auth/register', {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ email, password, ...(verificationToken ? { verification_token: verificationToken } : {}) }),
   })
 }
 
@@ -176,3 +179,12 @@ export async function getMe(accessToken: string): Promise<{ user: PublicUser }> 
 
 // Google은 팝업이 아니라 전체 페이지 이동이다. fetch로 호출하지 않는다.
 export const googleLoginStartUrl = '/api/auth/google/start'
+
+export async function requestSignupEmail(email: string): Promise<{ message: string }> {
+  return requestJson('/api/auth/register/email', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email }),
+  })
+}
