@@ -16,7 +16,7 @@ from uvicorn.main import main as uvicorn_cli
 
 from app.api.google_cookies import GOOGLE_TRANSACTION_COOKIE_NAME
 from app.services.login import InvalidCredentials
-from test_login_api import BODY, HEADERS, PATH, login_client as login_client
+from login_api_helpers import BODY, HEADERS, PATH, login_client as login_client
 
 ROOT = Path(__file__).resolve().parents[2]
 

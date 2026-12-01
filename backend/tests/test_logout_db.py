@@ -19,7 +19,7 @@ from app.security.session_values import create_csrf_token, create_refresh_digest
 from app.security.tokens import VerifiedToken, issue_access_token, verify_access_token
 from app.services.logout import logout_refresh_session
 from app.services.refresh import InvalidRefresh, RefreshResult, RefreshUnavailable, rotate_refresh_session
-from test_refresh_rotation_db import snapshot, stored as stored
+from refresh_db_helpers import snapshot, stored as stored
 
 pytestmark = pytest.mark.db
 

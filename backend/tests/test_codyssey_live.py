@@ -24,7 +24,7 @@ from app.models.chat_job import ChatJob
 from app.models.conversation import Conversation
 from app.models.user import User
 from app.services import chat_queue, chat_runner, quota
-from test_conversations_api import call, sign_in
+from conversation_api_helpers import call, sign_in
 
 pytestmark = [pytest.mark.db, pytest.mark.live]
 
