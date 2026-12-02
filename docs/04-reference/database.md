@@ -1,12 +1,12 @@
 # 데이터베이스 설계
 
-**Rev 6 · 2026-12-02 (KST), B71-DOC-032 후속 정합성 수정** · 코드 기준: [`4c0ba560`](https://github.com/next-stop-siren/Next-Stop-Siren/tree/4c0ba560ab14df8db69dd97ff8f43bb86aeaf606)
+**Rev 7 · 2026-12-03 (KST), B71-FIX-068 관리자 DB 권한** · 기준 main: [`a63786d1`](https://github.com/next-stop-siren/Next-Stop-Siren/tree/a63786d1cf9bcba34cfdfba800ed223e5a8b8126) + [#136](https://github.com/next-stop-siren/Next-Stop-Siren/issues/136)의 변경
 
 변경 근거: [PR #57](https://github.com/next-stop-siren/Next-Stop-Siren/pull/57) · [PR #59](https://github.com/next-stop-siren/Next-Stop-Siren/pull/59) · [PR #62](https://github.com/next-stop-siren/Next-Stop-Siren/pull/62) · [#66](https://github.com/next-stop-siren/Next-Stop-Siren/issues/66) · [#75](https://github.com/next-stop-siren/Next-Stop-Siren/issues/75). Rev는 이 문서의 계약·상태·범위 변경을 추적한다. 유지 규칙은 [협업 흐름](../03-development/workflow.md#문서-rev와-변경-이력)을 따른다.
 
 현재 등록 모델은 **12개**다. 기존 10개에 이메일 점유·확인 대기 테이블 2개를 추가했다. 인증·대화 기반 5개, 한도 2개, 대기열 3개가 `app.models.register_models()`에 등록됐고 PR #62에서 API와 연결됐다. 아래 기반 테이블 그림과 상세 뒤에 한도·대기열 모델을, 마지막 이메일 이행 절에서 추가 2개를 설명한다. 모델 등록은 실제 DB 생성·기존 스키마 변경·운영 데이터 복원 검증 완료를 뜻하지 않는다.
 
-PostgreSQL 17과 SQLAlchemy 2.x ORM을 사용한다. `db-init`·`db-init-test`는 누락 테이블 생성 뒤 이메일 점유를 채우고 users의 신규 삽입·이메일 변경 가드를 설치한다. 이제 기존 users에 트리거를 설치하므로 운영에서는 자동 시작 작업으로 실행하지 않고 아래 백업·검토된 명시적 마이그레이션 절차를 따른다. [DDL 참고안](database-reference.sql)은 대기열 도입 전 기반 제약 참고 자료이며 12개 현재 모델의 완전한 실행 DDL이 아니다. 현재 계약은 [API](api.md), 정책 의도는 [회원 채팅 정책](chat-policy.md)을 따른다.
+PostgreSQL 17과 SQLAlchemy 2.x ORM을 사용한다. `db-init`·`db-init-test`는 누락 테이블 생성·관리자 false 열의 명시적 이행 뒤 이메일 점유를 채우고 users의 신규 삽입·이메일 변경 가드를 설치한다. 이제 기존 users에 트리거를 설치하므로 운영에서는 자동 시작 작업으로 실행하지 않고 아래 백업·검토된 명시적 마이그레이션 절차를 따른다. [DDL 참고안](database-reference.sql)은 대기열 도입 전 기반 제약 참고 자료이며 12개 현재 모델의 완전한 실행 DDL이 아니다. 현재 계약은 [API](api.md), 정책 의도는 [회원 채팅 정책](chat-policy.md)을 따른다.
 
 ```mermaid
 erDiagram
@@ -205,6 +205,7 @@ Rev 3까지의 되돌림 SQL(`DROP TABLE` 세 대기열 테이블)은 작업·�
 | 4 | 2026-11-07 | #75: FK 적용을 백업·검증·비교를 강제하는 절차로 옮기고, 데이터를 지우는 `DROP TABLE` 되돌림을 FK 제약만 지우는 되돌림으로 바꿨다. 마이그레이션 도구는 도입하지 않았다. 스키마 변경은 없다. 구현은 #75 PR이다. |
 | 5 | 2026-12-01 | B71-OBS-064에서 이메일 점유·확인 대기 2개와 기존 DB의 명시적 이메일 가드 이행 절을 추가했다. 이전 문서 머리말의 Rev 5와 해당 절을 이력에도 기록한다. |
 | 6 | 2026-12-02 | `4c0ba560`의 모델 등록·초기화·readiness를 대조해 본문의 오래된 10개/생성 전용 설명을 12개 및 이메일 가드 설치로 정정했다. 기존 중복 보존 예시와 새 가입 금지를 구분했다. Rev 5의 이메일 이행 절과 과거 Rev 기록은 보존하며 실제 DB 적용은 실행하지 않았다. |
+| 7 | 2026-12-03 | [#136](https://github.com/next-stop-siren/Next-Stop-Siren/issues/136): `users.is_admin` 기본 false·현재 DB 권한 검사·명시적 ID 유지보수와 이메일 guard 결합 이행을 추가했다. 실제 운영 적용·계정 생성은 실행하지 않았다. |
 
 ## 이메일 소유 확인 스키마·기존 DB 이행 (B71-OBS-064)
 
@@ -217,3 +218,7 @@ Rev 3까지의 되돌림 SQL(`DROP TABLE` 세 대기열 테이블)은 작업·�
 4. 신규 앱을 시작하기 전에 점검을 다시 하고 `/api/ready`의 schema와 기존 로그인·ID별 이력, 합성 신규 가입·동시 중복을 확인한다. 가드가 없으면 신규 로컬/Google 생성은 실패하며 기존 로그인은 마이그레이션 가드를 요구하지 않는다. 새 테이블 또는 트리거 누락은 readiness 실패다. SMTP 설정이 없으면 메일 요청만 503이며 기존 로그인은 유지된다.
 
 마이그레이션은 기존 사용자의 소유권을 소급 인증했다고 표시하지 않는다. 과거 중복 계정의 세션·Google subject·대화 FK는 그대로다. 복원한 과거 DB에도 신규 쓰기를 열기 전에 이 점검/이행을 적용한다. 앱 되돌림으로 구버전의 중복 생성 정책을 다시 허용하지 않도록 DB 가드는 유지하며 트리거·점유 테이블을 임의로 제거하지 않는다. 운영 DB·실제 메일·배포 적용은 이번 구현에서 실행하지 않았다.
+
+### 관리자 플래그 이행
+
+`users.is_admin`은 boolean NOT NULL, 기본 false다. 테이블 수는 12개로 유지하며 기존 계정을 자동 승격하지 않는다. #128 이메일 guard 이행과 같은 명시적 초기화/검사에서 추가하며, 기존 올바른 권한과 계정·세션·이력을 반복 실행으로 보존한다. readiness는 열 이름뿐 아니라 boolean/NOT NULL/false 기본값도 확인한다. [이행·전용 정상 가입 계정·명시적 ID 유지보수 절차](../03-development/admin-access.md)를 따른다.

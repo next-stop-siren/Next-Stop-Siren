@@ -10,7 +10,8 @@ from fastapi.testclient import TestClient
 import pytest
 
 from app.main import create_app
-from app.operator_status import MAX_EVENTS, RETENTION_SECONDS, operator_allowed, project_journal, read_feed
+from app.api.operator import operator_session
+from app.operator_status import MAX_EVENTS, RETENTION_SECONDS, project_journal, read_feed
 from app.readiness import Readiness
 from app.security.tokens import issue_access_token
 
@@ -48,6 +49,9 @@ def operator_client(auth_settings, monkeypatch):
     monkeypatch.setenv("OPS_OPERATOR_IDS", "9007199254740993")
     monkeypatch.delenv("OPS_STATUS_FILE", raising=False)
     app = create_app(auth_settings)
+    app.state.admin_flags = {9007199254740993: True}
+    app.dependency_overrides[operator_session] = lambda: Mock()
+    monkeypatch.setattr("app.api.operator.is_admin", lambda session, user_id: app.state.admin_flags.get(user_id, False))
     app.state.readiness_check = Mock(return_value=Readiness("ok", "ok", "ok", "ok"))
     with TestClient(app) as client:
         yield client, app, auth_settings
@@ -106,7 +110,7 @@ def test_authorized_bigint_contract_revocation_and_safe_readiness(operator_clien
     assert response.json()["monitor"] == {"status": "missing", "data": None}
     assert set(response.json()["checks"]) == {"database", "auth", "schema", "worker"}
     assert "SECRET" not in response.text and "9007199254740993" not in response.text
-    monkeypatch.setenv("OPS_OPERATOR_IDS", "101")
+    app.state.admin_flags[9007199254740993] = False
     assert client.get("/api/operator/status", headers=headers).status_code == 403
 
 
@@ -196,10 +200,21 @@ def test_exporter_atomic_permissions_and_failure_preserves_previous(tmp_path, mo
     assert read_feed(str(path), now=NOW)["status"] == "empty"
 
 
-def test_allowlist_exact_stable_ids():
-    assert operator_allowed(9007199254740993, "101,9007199254740993")
-    assert not operator_allowed(9007199254740992, "9007199254740993")
-    assert not operator_allowed(101, "101," + "1" * 2200)
+def test_env_ids_cannot_grant_and_database_failure_is_safe(operator_client, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+
+    client, app, settings = operator_client
+    app.state.admin_flags.clear()
+    monkeypatch.setenv("OPS_OPERATOR_IDS", "9007199254740993")
+    assert client.get("/api/operator/status", headers=bearer(9007199254740993, settings)).status_code == 403
+
+    def failed(*_args):
+        raise OperationalError("SECRET SQL", {}, RuntimeError("SECRET"))
+
+    monkeypatch.setattr("app.api.operator.is_admin", failed)
+    response = client.get("/api/operator/status", headers=bearer(9007199254740993, settings))
+    assert response.status_code == 503 and "SECRET" not in response.text
+    app.state.readiness_check.assert_not_called()
 
 
 def test_authorized_api_reads_real_sanitized_fixture(operator_client, monkeypatch, tmp_path):
@@ -276,3 +291,13 @@ def test_exporter_subprocess_failure_bounds(monkeypatch, failure):
     with pytest.raises(ValueError):
         exporter.journal_bytes()
     assert children[0].poll() is not None
+
+
+def test_missing_database_configuration_is_safe_before_operator_data(auth_settings, monkeypatch):
+    app = create_app(auth_settings)
+    app.state.readiness_check = Mock()
+    monkeypatch.setattr("app.db.get_session_factory", Mock(side_effect=RuntimeError("SECRET connection details")))
+    with TestClient(app) as client:
+        response = client.get("/api/operator/status", headers=bearer(101, auth_settings))
+    assert response.status_code == 503 and "SECRET" not in response.text
+    app.state.readiness_check.assert_not_called()

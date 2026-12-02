@@ -113,6 +113,9 @@ def check_database() -> tuple[str, str, tuple[str, ...], SafeError | None]:
                     raise RuntimeError("Database readiness query returned an unexpected result")
             try:
                 found = read_columns(connection, list(expected))
+                schema, missing = compare_schema(expected, found)
+                if schema != OK:
+                    return OK, schema, missing, None
                 if all(name in found for name in expected):
                     with connection.cursor() as cursor:
                         cursor.execute(
@@ -121,6 +124,13 @@ def check_database() -> tuple[str, str, tuple[str, ...], SafeError | None]:
                         )
                         if cursor.fetchone() != (1,):
                             return OK, "missing_email_guard", (), None
+                        cursor.execute(
+                            "SELECT data_type, is_nullable, column_default FROM information_schema.columns "
+                            "WHERE table_schema=current_schema() AND table_name='users' AND column_name='is_admin'"
+                        )
+                        row = cursor.fetchone()
+                        if row not in (("boolean", "NO", "false"), ("boolean", "NO", "false::boolean")):
+                            return OK, "invalid_admin_flag", (), None
             except psycopg.Error as error:
                 return OK, "unknown", (), SafeError.of(error)
     except (psycopg.Error, OSError, RuntimeError) as error:

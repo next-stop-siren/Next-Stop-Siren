@@ -360,11 +360,9 @@ Nginx→backend→disposable PostgreSQL의 **13개 통합 항목**을 통과했�
 
 ## 운영자 대시보드와 제한된 모니터 내보내기 (OPS-067)
 
-`/operator`는 실제 로그인 세션을 복구한 뒤 `GET /api/operator/status`를 조회한다. 회원 사이드바의 `운영 상태 (새 탭)` 링크로 열면 기존 채팅 탭의 입력·세션·기록을 유지한다. 일반 회원과 비회원에게 운영 자료를 보내지 않는다. 서버는 기존 서명 검증된 access JWT의 **안정적인 회원 ID**만 `OPS_OPERATOR_IDS`와 대조한다. 이메일, 요청 query/header의 역할, 브라우저 표시 여부는 권한 근거가 아니다. 기본값은 모두 거부한다. 허용 목록은 쉼표로 구분한 양의 십진 ID(공백 없이, 최대 100개, bigint 범위)이며 일부라도 잘못되면 전체 거부한다.
+`/operator`는 실제 로그인 세션을 복구한 뒤 `GET /api/operator/status`를 조회한다. 서버는 서명 검증된 access JWT의 안정적인 회원 ID로 현재 DB의 `users.is_admin`을 확인한다. 기본은 `false`이며 기존 `OPS_OPERATOR_IDS`, 이메일, 요청 query/header, JWT의 임의 역할 값은 권한 근거가 아니다. 일반 회원은 403, 미이행/잘못된 DB 권한 스키마나 조회 실패는 안전한 503이며 readiness나 monitor 자료를 먼저 읽지 않는다. 응답은 `Cache-Control: no-store`다.
 
-운영자 활성화는 기존 제한된 서버 runtime env에 `OPS_OPERATOR_IDS=<확인한 회원 ID>`를 설정한 뒤 검토된 이미지로 backend를 재생성하는 절차다. ID는 기존 계정 관리 절차로 확인하고 예제에 실제 회원 정보는 적지 않는다. 해제하려면 ID를 제거하거나 값을 비운 뒤 backend를 재생성한다. 기존 JWT를 가지고 있어도 다음 요청부터 403이다. env 파일 수정만으로 실행 중 프로세스 환경은 바뀌지 않는다. 화면 링크는 권한 부여가 아니며 숨기는 것만으로 해제되지 않는다. 응답은 `Cache-Control: no-store`다. 기존 공개 `/api/health`, `/api/ready` 계약은 유지한다.
-
-대시보드의 API 프로세스 응답과 DB·인증·스키마·worker 준비 상태는 조회 시점의 실제 readiness evaluator를 사용한다. 모니터 이력은 별도 선택 사항이며 없으면 `missing`, 유효한 운영 관측이 없으면 `empty`, 읽기/형식/권한 검증 실패는 `invalid`, 내보내기 또는 마지막 관측이 10분 넘게 지연되면 `stale`로 표시한다. 정상 상태를 대신 만들어 넣지 않는다. 화면은 자동 폴링하지 않으며 1분 지난 조회임을 표시하고 수동 새로고침한다.
+권한 부여·해제는 보호된 서버 유지보수 CLI에서 **정상 가입한 기존 계정의 명시적 ID**로만 수행한다. [DB 관리자 권한 이행과 전용 계정 절차](../docs/03-development/admin-access.md)를 따른다. 변경은 기존 JWT도 다음 요청부터 적용하며 backend 재생성이 필요하지 않다. 웹 권한 관리/기본 관리자/자동 승격은 없다. 기존 공개 `/api/health`, `/api/ready` 계약을 유지하며 실제 운영 이행과 계정 생성은 별도 승인 범위다.
 
 ### 선택적 호스트 producer와 읽기 전용 경로
 

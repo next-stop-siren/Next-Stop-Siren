@@ -9,11 +9,18 @@ from sqlalchemy import inspect, text
 def main() -> int:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from app.db import create_db_engine, database_url
+    from app.admin import admin_schema_ready
     from app.db_init import initialize_with_engine
     from app.readiness import expected_columns
 
-    parser = argparse.ArgumentParser(description="Inspect or apply additive email ownership guard; back up first.")
-    parser.add_argument("--apply", action="store_true", help="Explicitly create missing tables and install email guard")
+    parser = argparse.ArgumentParser(
+        description="Inspect/apply additive email ownership and administrator schema; back up first."
+    )
+    parser.add_argument(
+        "--apply",
+        action="store_true",
+        help="Explicitly create missing tables, add false admin flag and install email guard",
+    )
     args = parser.parse_args()
     engine = None
     try:
@@ -21,6 +28,9 @@ def main() -> int:
         with engine.begin() as connection:
             if args.apply:
                 initialize_with_engine(connection)
+            if not inspect(connection).has_table("users"):
+                print("email_ownership_guard=migration_required")
+                return 2
             duplicate_groups = connection.scalar(
                 text(
                     "SELECT count(*) FROM (SELECT lower(email) FROM users "
@@ -46,6 +56,7 @@ def main() -> int:
             ready = (
                 set(expected) <= tables
                 and guard == 1
+                and admin_schema_ready(connection)
                 and all(
                     wanted <= {column["name"] for column in inspector.get_columns(name)}
                     for name, wanted in expected.items()

@@ -7,6 +7,7 @@
 -- 초기 계정/대화 삭제 기능 없음. 모든 FK는 ON DELETE RESTRICT.
 
 CREATE TABLE users (
+  is_admin boolean NOT NULL DEFAULT false,
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   email text NOT NULL,
   password_hash text,

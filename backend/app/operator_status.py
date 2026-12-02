@@ -170,14 +170,3 @@ def read_feed(path: str | None, *, now: int | None = None) -> dict[str, Any]:
     ):
         status = "stale"
     return {"status": status, "data": value}
-
-
-def operator_allowed(user_id: int, configured: str | None) -> bool:
-    """Fail closed for an absent, oversized or partially malformed ID allowlist."""
-    if not configured or len(configured) > 2200:
-        return False
-    members = configured.split(",")
-    if len(members) > 100 or any(re.fullmatch(r"[1-9][0-9]{0,18}", member) is None for member in members):
-        return False
-    ids = {int(member) for member in members}
-    return all(member <= 9223372036854775807 for member in ids) and user_id in ids

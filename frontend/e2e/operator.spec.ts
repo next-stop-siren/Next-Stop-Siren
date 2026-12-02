@@ -1,7 +1,8 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { test, expect, type Page } from '@playwright/test'
 // Runtime is an explicitly launched local backend fixture; API is never mocked.
-// Only session restoration /me is synthetic, avoiding any database or provider.
+// Session restoration and backend DB-flag lookup are synthetic; signed JWT/API/feed are real.
+// Actual database grant/revoke and normal proof signup are covered by backend DB integration.
 const enabled = process.env.OPS_BROWSER_FIXTURE === 'synthetic-local-only'
 test.skip(!enabled, 'Requires explicitly isolated synthetic operator runtime')
 const feedPath = process.env.OPS_BROWSER_FEED ?? ''
