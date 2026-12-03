@@ -5,6 +5,7 @@ from sqlalchemy.engine import Connection, Engine
 from app.db import Base, create_db_engine
 from app.models import register_models
 from app.email_schema import migrate_email_guard
+from app.admin import migrate_admin_flag
 
 
 def initialize_schema(url: str) -> int:
@@ -25,8 +26,10 @@ def initialize_with_engine(engine: Engine | Connection) -> int:
     if isinstance(engine, Engine):
         with engine.begin() as connection:
             Base.metadata.create_all(connection)
+            migrate_admin_flag(connection)
             migrate_email_guard(connection)
     else:
         Base.metadata.create_all(engine)
+        migrate_admin_flag(engine)
         migrate_email_guard(engine)
     return len(Base.metadata.tables)

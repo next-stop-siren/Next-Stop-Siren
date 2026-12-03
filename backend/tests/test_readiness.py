@@ -46,7 +46,7 @@ def test_check_opens_a_read_only_bounded_connection(monkeypatch):
     monkeypatch.setenv("DATABASE_URL", "postgresql://user:pw@db:5432/app")
     connection = MagicMock()
     cursor = connection.__enter__.return_value.cursor.return_value.__enter__.return_value
-    cursor.fetchone.return_value = (1,)
+    cursor.fetchone.side_effect = [(1,), (1,), ("boolean", "NO", "false")]
     columns = [(table, column) for table, wanted in readiness.expected_columns().items() for column in wanted]
     cursor.fetchall.return_value = columns
     with patch("app.readiness.psycopg.connect", return_value=connection) as connect:
@@ -141,3 +141,16 @@ def test_missing_email_guard_prevents_readiness_even_when_columns_exist(monkeypa
     ]
     with patch("app.readiness.psycopg.connect", return_value=connection):
         assert readiness.check_database() == ("ok", "missing_email_guard", (), None)
+
+
+def test_admin_column_contract_is_checked_read_only(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:pw@db:5432/app")
+    for role_column in (None, ("text", "NO", "false"), ("boolean", "YES", "false"), ("boolean", "NO", "true")):
+        connection = MagicMock()
+        cursor = connection.__enter__.return_value.cursor.return_value.__enter__.return_value
+        cursor.fetchone.side_effect = [(1,), (1,), role_column]
+        cursor.fetchall.return_value = [
+            (table, column) for table, wanted in readiness.expected_columns().items() for column in wanted
+        ]
+        with patch("app.readiness.psycopg.connect", return_value=connection):
+            assert readiness.check_database() == ("ok", "invalid_admin_flag", (), None)

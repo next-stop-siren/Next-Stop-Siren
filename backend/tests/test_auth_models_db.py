@@ -56,7 +56,13 @@ def rejected(session, sqlstate, constraint=None):
 def test_schema_types_identity_defaults_and_constraints(orm_test_connection):
     inspector = inspect(orm_test_connection)
     expected = {
-        "users": {"id": "BIGINT", "email": "TEXT", "password_hash": "TEXT", "created_at": "TIMESTAMP"},
+        "users": {
+            "id": "BIGINT",
+            "email": "TEXT",
+            "password_hash": "TEXT",
+            "created_at": "TIMESTAMP",
+            "is_admin": "BOOLEAN",
+        },
         "auth_identities": {
             "id": "BIGINT",
             "user_id": "BIGINT",
@@ -88,6 +94,8 @@ def test_schema_types_identity_defaults_and_constraints(orm_test_connection):
                 assert columns[name]["type"].timezone is True
             if name in {"created_at", "issued_at"}:
                 assert columns[name]["default"] == "now()"
+            elif name == "is_admin":
+                assert columns[name]["default"] == "false"
             elif name == "provider":
                 assert columns[name]["default"] == "'google'::text"
             elif name != "id":

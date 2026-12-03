@@ -1,5 +1,6 @@
 """Local synthetic operator browser fixture. No database, provider or real credentials.
 
+Database authorization is a synthetic flag lookup here; real DB/CLI coverage is separate.
 Only launched by the explicit operator browser config, never app.main production.
 """
 
@@ -7,6 +8,8 @@ import base64
 import os
 
 from app.main import create_app
+from unittest.mock import Mock
+import app.api.operator as operator_api
 from app.readiness import Readiness
 from app.security.settings import AuthSettings
 from app.security.tokens import issue_access_token
@@ -36,5 +39,7 @@ settings = AuthSettings.from_env(
     }
 )
 app = create_app(settings)
+app.dependency_overrides[operator_api.operator_session] = lambda: Mock()
+operator_api.is_admin = lambda session, user_id: user_id == 101
 app.state.readiness_check = lambda: Readiness("ok", "ok", "ok", "disabled")
 tokens = {str(member): issue_access_token(member, settings).token for member in (101, 202)}

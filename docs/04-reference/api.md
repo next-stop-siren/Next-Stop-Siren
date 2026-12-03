@@ -1,6 +1,6 @@
 # API 계약
 
-**Rev 6 · 2026-11-02 (KST)** · 코드 기준: [`308fbba`](https://github.com/next-stop-siren/Next-Stop-Siren/tree/308fbba83acce02adfd19449b0740d4a99bf9c19)
+**Rev 7 · 2026-12-03 (KST), B71-FIX-068 관리자 DB 권한** · 기준 main: [`a63786d1`](https://github.com/next-stop-siren/Next-Stop-Siren/tree/a63786d1cf9bcba34cfdfba800ed223e5a8b8126) + [#136](https://github.com/next-stop-siren/Next-Stop-Siren/issues/136)의 변경
 
 변경 근거: [PR #50](https://github.com/next-stop-siren/Next-Stop-Siren/pull/50) · [PR #56](https://github.com/next-stop-siren/Next-Stop-Siren/pull/56) · [PR #57](https://github.com/next-stop-siren/Next-Stop-Siren/pull/57) · [PR #59](https://github.com/next-stop-siren/Next-Stop-Siren/pull/59) · [PR #62](https://github.com/next-stop-siren/Next-Stop-Siren/pull/62) · [PR #78](https://github.com/next-stop-siren/Next-Stop-Siren/pull/78) · [PR #79](https://github.com/next-stop-siren/Next-Stop-Siren/pull/79). [#69](https://github.com/next-stop-siren/Next-Stop-Siren/issues/69)의 서버 구현 `8921f8a`와 검증 `1cbf709`, [#66](https://github.com/next-stop-siren/Next-Stop-Siren/issues/66)의 문맥 쌍 순서 구현 `308fbba`를 반영했다. Rev는 이 문서의 계약·상태·범위 변경을 추적한다. 유지 규칙은 [협업 흐름](../03-development/workflow.md#문서-rev와-변경-이력)을 따른다.
 
@@ -596,10 +596,11 @@ stateDiagram-v2
 | 4 | 2026-10-29 | #66에서 실행 문맥이 질문·완료 답변 쌍 순서(`Q1 → A1 → Q2 → A2`)로 구성되도록 고쳐, 서버 보장의 실행 시 문맥과 알려진 구현 차이를 해결된 상태로 갱신했다. 구현 `308fbba`. |
 | 5 | 2026-10-30 | #68: 실행 시 문맥에 PR 리뷰에서 승인된 16,000자 입력 길이 상한을 더하고, 실제 어댑터 `stream` 추가와 공개 mock 유지를 반영했다. API 형식·상태·오류 코드는 바뀌지 않았다. |
 | 6 | 2026-11-02 | #72: `/api/ready`가 DB `SELECT 1`에 더해 인증 설정·제품 스키마·대기열 실행기를 확인하도록 상태 확인 절을 추가했다. 200 본문과 `database_unavailable`은 유지하고 503에 `not_ready`·`checks`를 더했다. |
+| 7 | 2026-12-03 | [#136](https://github.com/next-stop-siren/Next-Stop-Siren/issues/136): `users.is_admin` 기본 false·현재 DB 권한 검사·명시적 ID 유지보수와 이메일 guard 결합 이행을 추가했다. 실제 운영 적용·계정 생성은 실행하지 않았다. |
 
 ## 운영자 상태 (OPS-067)
 
-`GET /api/operator/status`는 기존 access Bearer 인증 후 서버 runtime `OPS_OPERATOR_IDS`의 안정적인 회원 ID와 대조한다. 미인증은 401, 목록에 없거나 설정이 비었거나 잘못되면 `operator_forbidden` 403이다. 이메일·query·임의 역할 헤더로 권한을 부여하지 않는다. 허용 확인 전에는 readiness 조회나 monitor 파일 읽기를 수행하지 않는다. 응답은 `Cache-Control: no-store`, `Pragma: no-cache`다.
+`GET /api/operator/status`는 기존 access Bearer 인증 뒤 안정적인 회원 ID로 DB의 현재 `users.is_admin`을 조회한다. 미인증은 401, 존재하지 않거나 플래그가 false인 회원은 `operator_forbidden` 403, 미이행/부적합 권한 스키마 또는 DB 조회 실패는 `temporarily_unavailable` 503이다. 기본은 false이며 환경변수 `OPS_OPERATOR_IDS`·이메일·query/header·JWT 역할 값으로 부여하지 않는다. 매 요청 DB를 확인하므로 해제는 같은 JWT의 다음 요청부터 적용된다. 허용 전 readiness나 monitor 자료를 읽지 않는다. 응답은 `Cache-Control: no-store`, `Pragma: no-cache`다. [운영자 전용 ID 유지보수 절차](../03-development/admin-access.md)를 따른다.
 
 200 응답 필드는 `checked_at`(Unix 초), `health: "ok"`(프로세스가 응답), `ready`(boolean), `checks`(기존 readiness의 database/auth/schema/worker 고정 상태), `monitor`다. 준비 미완료도 운영자가 볼 수 있도록 이 경로는 200이고 `ready:false`이며, 공개 `/api/ready`의 503 계약은 그대로다. DB 오류 상세·SQL·비밀값·raw journal은 반환하지 않는다.
 
