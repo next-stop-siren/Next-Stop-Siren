@@ -409,6 +409,7 @@ test('확인 메일 실패·만료·재전송 제한을 안내하고 이메일 �
   await user.click(screen.getByRole('button', { name: '확인 메일 다시 보내기' }))
   expect((await screen.findByRole('alert')).textContent).toBe('60초 후 다시 시도해 주세요.')
   await user.click(screen.getByRole('button', { name: '이메일 변경' }))
+  expect(document.activeElement).toBe(screen.getByLabelText('이메일', { exact: true }))
   expect(screen.queryByLabelText('이메일 확인 코드')).toBeNull()
   expect(screen.queryByLabelText('비밀번호')).toBeNull()
 })
