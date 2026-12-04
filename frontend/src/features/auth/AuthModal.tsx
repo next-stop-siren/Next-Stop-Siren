@@ -13,7 +13,7 @@ type AuthModalProps = {
   onGoogleFailureDismiss?: () => void
 }
 
-type FormStatus = 'idle' | 'submitting' | 'error'
+type FormStatus = 'idle' | 'submitting' | 'resending' | 'error'
 
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
@@ -30,6 +30,7 @@ function AuthModal({ onClose, googleFailure = null, onGoogleFailureDismiss }: Au
 
   const isLogin = mode === 'login'
   const isSubmitting = formStatus === 'submitting'
+  const isBusy = isSubmitting || formStatus === 'resending'
   const isGoogleFailurePreview = googleFailure === null && showGoogleFailurePreview
   const failureKind: GoogleLoginFailureKind | null = googleFailure ?? (showGoogleFailurePreview ? 'unknown' : null)
   const failureCopy = failureKind ? googleLoginFailureCopy(failureKind) : null
@@ -38,6 +39,7 @@ function AuthModal({ onClose, googleFailure = null, onGoogleFailureDismiss }: Au
   const emailInputRef = useRef<HTMLInputElement>(null)
   // 실패 안내에서 이메일 로그인으로 넘어갈 때, 사라진 버튼 대신 이메일 입력으로 초점을 옮긴다.
   const focusEmailAfterFailureRef = useRef(false)
+  const focusChangedEmailRef = useRef(false)
   const previouslyFocusedRef = useRef<HTMLElement | null>(null)
   const onCloseRef = useRef(onClose)
   // 제출·모드 전환·닫기마다 바뀌는 요청 세대. 늦게 끝난 이전 요청의 성공·실패는
@@ -115,6 +117,37 @@ function AuthModal({ onClose, googleFailure = null, onGoogleFailureDismiss }: Au
     emailInputRef.current?.focus()
   }, [failureKind])
 
+  useEffect(() => {
+    if (challengeEmail !== null || !focusChangedEmailRef.current) return
+    focusChangedEmailRef.current = false
+    emailInputRef.current?.focus()
+  }, [challengeEmail])
+
+  const changeEmail = () => {
+    focusChangedEmailRef.current = true
+    switchMode('signup')
+  }
+
+  const resendEmail = async () => {
+    if (!challengeEmail || isBusy) return
+
+    const generation = ++requestGenerationRef.current
+    setFormStatus('resending')
+    setNotice(null)
+    setErrorMessage(null)
+
+    try {
+      await requestSignupEmail(challengeEmail)
+      if (generation !== requestGenerationRef.current) return
+      setNotice('다시 보내기를 요청했습니다. 가입 가능한 주소라면 받은편지함에서 확인 코드를 확인해 주세요.')
+      setFormStatus('idle')
+    } catch (error) {
+      if (generation !== requestGenerationRef.current) return
+      setErrorMessage(error instanceof AuthApiError ? error.message : '메일을 보내지 못했습니다. 다시 시도해 주세요.')
+      setFormStatus('error')
+    }
+  }
+
   const continueWithEmail = () => {
     focusEmailAfterFailureRef.current = true
     setShowGoogleFailurePreview(false)
@@ -124,6 +157,7 @@ function AuthModal({ onClose, googleFailure = null, onGoogleFailureDismiss }: Au
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (isBusy) return
 
     const formData = new FormData(event.currentTarget)
     const email = String(formData.get('email') ?? '')
@@ -298,39 +332,19 @@ function AuthModal({ onClose, googleFailure = null, onGoogleFailureDismiss }: Au
                 </label>
               )}
 
-              {notice && <p role="status">{notice}</p>}
               {!isLogin && challengeEmail !== null && (
                 <>
-                  <button
-                    type="button"
-                    disabled={isSubmitting}
-                    onClick={async () => {
-                      setFormStatus('submitting')
-                      setErrorMessage(null)
-                      const generation = ++requestGenerationRef.current
-                      try {
-                        const result = await requestSignupEmail(challengeEmail)
-                        if (generation === requestGenerationRef.current) {
-                          setNotice(result.message)
-                          setFormStatus('idle')
-                        }
-                      } catch (error) {
-                        if (generation === requestGenerationRef.current) {
-                          setErrorMessage(
-                            error instanceof AuthApiError
-                              ? error.message
-                              : '메일을 보내지 못했습니다. 다시 시도해 주세요.',
-                          )
-                          setFormStatus('error')
-                        }
-                      }
-                    }}
-                  >
-                    확인 메일 다시 보내기
-                  </button>
-                  <button type="button" disabled={isSubmitting} onClick={() => switchMode('signup')}>
-                    이메일 변경
-                  </button>
+                  <div className={styles.verificationActions}>
+                    <button type="button" onClick={changeEmail} disabled={isBusy}>
+                      이메일 변경
+                    </button>
+                    <button type="button" onClick={resendEmail} aria-disabled={isBusy}>
+                      확인 메일 다시 보내기
+                    </button>
+                  </div>
+                  <p className={styles.verificationNotice} role="status">
+                    {formStatus === 'resending' ? '다시 보내기를 요청하는 중입니다.' : notice}
+                  </p>
                 </>
               )}
 
@@ -340,7 +354,7 @@ function AuthModal({ onClose, googleFailure = null, onGoogleFailureDismiss }: Au
                 </p>
               )}
 
-              <button type="submit" className={styles.authSubmit} disabled={isSubmitting}>
+              <button type="submit" className={styles.authSubmit} disabled={isBusy}>
                 {isSubmitting
                   ? '처리 중...'
                   : isLogin
