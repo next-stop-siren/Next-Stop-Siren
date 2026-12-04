@@ -8,8 +8,6 @@ import { expect, type Page, test } from '@playwright/test'
 const ORIGIN = 'http://127.0.0.1:5173'
 const PASSWORD = 'password123!'
 const ANSWER = '모의 답변입니다.'
-// 같은 회원의 접수 간격은 10초다(`attempt_too_soon`).
-const ATTEMPT_GAP_MS = 10_500
 
 function uniqueEmail(name: string) {
   return `${name}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@example.com`
@@ -32,7 +30,9 @@ async function openMemberChat(page: Page) {
 
 async function ask(page: Page, question: string) {
   await page.getByLabel('질문 입력').fill(question)
-  await page.getByRole('button', { name: '질문 보내기' }).click()
+  const send = page.getByRole('button', { name: '질문 보내기' })
+  await expect(send).toBeEnabled({ timeout: 3000 })
+  await send.click()
 }
 
 function thread(page: Page, question: string) {
@@ -100,7 +100,7 @@ test('서버가 접수한 뒤 응답을 잃어도 입력이 풀리고, 구독으
   await expect(page.getByText(/오늘 남은 질문 399\/400/)).toBeVisible()
 })
 
-test('구독도 끊긴 채 응답을 잃으면 10초 안에도 같은 키로 다시 확인해 중복 없이 답변을 받는다', async ({ page }) => {
+test('구독도 끊긴 채 응답을 잃으면 같은 키로 다시 확인해 중복 없이 답변을 받는다', async ({ page }) => {
   await controlChatEvents(page)
   await signUp(page, 'chat-lost-offline')
   await openMemberChat(page)
@@ -114,7 +114,7 @@ test('구독도 끊긴 채 응답을 잃으면 10초 안에도 같은 키로 다
   await ask(page, '구독 없이 잃을 질문')
 
   await expect(page.getByRole('alert')).toContainText('질문이 접수됐는지 확인하지 못했습니다')
-  // 첫 접수로 10초 간격이 시작됐지만, 같은 질문을 다시 확인하는 일은 막지 않는다.
+  // 끊긴 응답은 새 질문을 추가하는 대신 기존 접수 결과를 확인한다.
   await page.getByRole('button', { name: '다시 확인하기' }).click()
 
   await expect(thread(page, '구독 없이 잃을 질문')).toBeVisible()
@@ -219,8 +219,7 @@ test('질문이 쌓여 스크롤해도 입력창이 메시지 사이에 끼지 �
   await openMemberChat(page)
 
   const questions = ['첫 번째 질문', '두 번째 질문', '세 번째 질문']
-  for (const [index, question] of questions.entries()) {
-    if (index > 0) await page.waitForTimeout(ATTEMPT_GAP_MS)
+  for (const question of questions) {
     await ask(page, question)
     await expect(thread(page, question)).toContainText(ANSWER)
   }

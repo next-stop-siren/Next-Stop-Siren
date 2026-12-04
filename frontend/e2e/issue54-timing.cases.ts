@@ -194,7 +194,9 @@ test('B2: SSE를 abort한 뒤 10초 안에 한도 0에서도 같은 request_key�
   await saveEvidence(email, question, firstJobId)
 })
 
-test('B9: 4분 빠른 클라이언트 시계에서도 실제 서버 간격·한도 초기화 시각을 표시한다', async ({ page }) => {
+test('B9: 4분 빠른 클라이언트 시계에서도 재시도 간격 동안 새 질문이 가능하고 한도 초기화 시각을 표시한다', async ({
+  page,
+}) => {
   await skewClock(page)
   const email = await signUp(page, 'issue54-b9-clock')
   const bearer = captureBearer(page)
@@ -210,18 +212,12 @@ test('B9: 4분 빠른 클라이언트 시계에서도 실제 서버 간격·한�
   expect(accepted.limits.next_attempt_at).not.toBeNull()
   const conversationId = accepted.job.conversation_id
   const firstJobs = await jobsFor(page, conversationId, bearer())
-  const expectedSeconds = Math.ceil(
-    (Date.parse(accepted.limits.next_attempt_at!) - Date.parse(firstJobs.server_time)) / 1_000,
-  )
+  expect(Date.parse(accepted.limits.next_attempt_at!)).toBeGreaterThan(Date.parse(firstJobs.server_time))
   const hint = page.locator('#chat-question-count')
-  await expect(hint).toContainText(/초 뒤에 보낼 수 있습니다/)
-  const shownSeconds = secondsFrom(await hint.innerText(), /(\d+)초 뒤에 보낼 수 있습니다/)
-  expect(Math.abs(shownSeconds - expectedSeconds)).toBeLessThanOrEqual(2)
-
-  await page.waitForTimeout(1_100)
-  await expect
-    .poll(async () => secondsFrom(await hint.innerText(), /(\d+)초 뒤에 보낼 수 있습니다/), { timeout: 2_500 })
-    .toBeLessThan(shownSeconds)
+  await page.getByLabel('질문 입력').fill('바로 보낼 수 있는 새 질문')
+  await expect(page.getByRole('button', { name: '질문 보내기' })).toBeEnabled()
+  await expect(hint).not.toContainText(/초 뒤에 보낼 수 있습니다/)
+  await page.getByLabel('질문 입력').clear()
 
   await expect(thread(page, question)).toContainText('답변 완료 · 저장됨')
   await exhaustQuota(email)

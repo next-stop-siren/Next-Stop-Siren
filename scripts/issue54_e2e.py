@@ -128,11 +128,11 @@ class ProbeHandler(BaseHTTPRequestHandler):
                     self.send_json(404, {"error": "not found"})
                     return
                 jobs = session.scalars(select(ChatJob).where(ChatJob.user_id == user.id).order_by(ChatJob.id)).all()
-                from app.repositories import chat_jobs as job_repository
+                from app.services import chat_queue
                 from app.services import quota as quota_service
 
                 quota = quota_service.limits(session, user.id)
-                queue = job_repository.waiting_counts(session, user.id)
+                queue = chat_queue.queue_counts(session, user.id)
                 question_count = session.scalar(
                     select(func.count())
                     .select_from(Message)
@@ -168,11 +168,11 @@ class ProbeHandler(BaseHTTPRequestHandler):
                                 "resets_at": self.iso(quota.six_hour.resets_at),
                             },
                             "queue": {
-                                "running": queue[0],
-                                "questions_waiting": queue[1],
-                                "questions_max": 3,
-                                "retries_waiting": queue[2],
-                                "retries_max": 1,
+                                "running": queue.running,
+                                "questions_waiting": queue.questions_waiting,
+                                "questions_max": queue.questions_max,
+                                "retries_waiting": queue.retries_waiting,
+                                "retries_max": queue.retries_max,
                             },
                             "next_attempt_at": self.iso(quota.next_attempt_at),
                         },

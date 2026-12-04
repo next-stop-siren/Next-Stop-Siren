@@ -22,8 +22,8 @@ Recovery never calls the provider again.
 The member quota (#15) is reached through `QuotaLedger`. Admission reserves after the
 queue checks and in the same transaction, and every job end resolves the reservation
 once, in the transaction that ends the job: settled when completed, refunded with
-the job state otherwise. The ledger enforces the 10-second interval between new
-admissions and the daily and six-hour limits, and raises its own refusal. Each
+the job state otherwise. The ledger enforces daily and six-hour limits for every admission, and the
+10-second interval for retry admissions. Each
 resolution is returned in `Changes.quota`, and the caller logs it by job ID with
 `log_quota` once the transaction has committed (#70).
 """
@@ -55,7 +55,7 @@ from app.services.chat import (
 
 logger = logging.getLogger(__name__)
 
-QUESTIONS_MAX = 3
+QUESTIONS_MAX = 5
 RETRIES_MAX = 1
 WAIT_LIMIT = timedelta(minutes=5)
 ANSWER_TIME_LIMIT = timedelta(seconds=ANSWER_TIME_LIMIT_SECONDS)
@@ -74,7 +74,7 @@ class QuotaLedger(Protocol):
     the reservation was already resolved.
     """
 
-    def reserve(self, session: Session, user_id: int, *, now: datetime) -> int: ...
+    def reserve(self, session: Session, user_id: int, *, now: datetime, enforce_interval: bool = True) -> int: ...
 
     def settle(self, session: Session, reservation_id: int) -> bool: ...
 
@@ -86,7 +86,7 @@ class QueueError(Exception):
 
 
 class QueueFull(QueueError):
-    """`queue_full`: the member already has three new questions waiting."""
+    """`queue_full`: the member already has five new questions waiting."""
 
 
 class RetryQueueFull(QueueError):
@@ -218,7 +218,7 @@ def admit_question(
     _, questions, _ = repository.waiting_counts(session, user_id)
     if questions >= QUESTIONS_MAX:
         raise QueueFull
-    reservation_id = ledger.reserve(session, user_id, now=now)
+    reservation_id = ledger.reserve(session, user_id, now=now, enforce_interval=False)
     held = repository.hold(session, conversation_id)
     question = repository.add_question(session, conversation_id, content, request_key)
     job = repository.add_job(

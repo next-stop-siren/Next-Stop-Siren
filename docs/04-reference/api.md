@@ -1,6 +1,6 @@
 # API 계약
 
-**Rev 7 · 2026-12-03 (KST), B71-FIX-068 관리자 DB 권한** · 기준 main: [`a63786d1`](https://github.com/next-stop-siren/Next-Stop-Siren/tree/a63786d1cf9bcba34cfdfba800ed223e5a8b8126) + [#136](https://github.com/next-stop-siren/Next-Stop-Siren/issues/136)의 변경
+**Rev 8 · 2026-12-05 (KST), B71-FIX-072 회원 채팅 대기열** · 기준 main: [`654780f`](https://github.com/next-stop-siren/Next-Stop-Siren/tree/654780f9ea29240173cc8e24dc366f57027d146f) + [#141](https://github.com/next-stop-siren/Next-Stop-Siren/issues/141)의 변경
 
 변경 근거: [PR #50](https://github.com/next-stop-siren/Next-Stop-Siren/pull/50) · [PR #56](https://github.com/next-stop-siren/Next-Stop-Siren/pull/56) · [PR #57](https://github.com/next-stop-siren/Next-Stop-Siren/pull/57) · [PR #59](https://github.com/next-stop-siren/Next-Stop-Siren/pull/59) · [PR #62](https://github.com/next-stop-siren/Next-Stop-Siren/pull/62) · [PR #78](https://github.com/next-stop-siren/Next-Stop-Siren/pull/78) · [PR #79](https://github.com/next-stop-siren/Next-Stop-Siren/pull/79). [#69](https://github.com/next-stop-siren/Next-Stop-Siren/issues/69)의 서버 구현 `8921f8a`와 검증 `1cbf709`, [#66](https://github.com/next-stop-siren/Next-Stop-Siren/issues/66)의 문맥 쌍 순서 구현 `308fbba`를 반영했다. Rev는 이 문서의 계약·상태·범위 변경을 추적한다. 유지 규칙은 [협업 흐름](../03-development/workflow.md#문서-rev와-변경-이력)을 따른다.
 
@@ -55,7 +55,7 @@
 | 422 | `validation_error` | 경로·본문·페이지 입력 오류 |
 | 429 | `rate_limited` | 로컬 로그인 실패 제한 초과; `Retry-After` 포함 |
 | 429 | `registration_rate_limited` | 서버 전체 가입 접수량 초과; `Retry-After`는 가장 오래된 접수가 시간창을 벗어날 때까지 남은 초를 올림한 정수, 최소 1초 |
-| 429 | `attempt_too_soon`, `quota_exceeded` | 채팅 접수 간격·한도; `Retry-After` 포함 |
+| 429 | `attempt_too_soon`, `quota_exceeded` | 수동 재시도 간격·회원 한도; `Retry-After` 포함 |
 | 503 | `registration_busy` | 가입 처리 자리 부족; `Retry-After`는 설정된 재시도 권고 초, 기본 5초 |
 | 503 | `temporarily_unavailable` | 서비스·DB·인증 설정·쿠키 처리 실패 등; 가입 처리 자리 부족과 구분 |
 
@@ -383,11 +383,11 @@ Google 트랜잭션 쿠키는 시작과 callback을 모두 포함하는 `Path=/a
 | --- | --- | --- |
 | 질문 전송 | 생성까지 기다려 `201` + 완료 답변 | 접수 `202` + `job`·`limits`, `answer`는 `null` |
 | 답변 행 | 접수 때 `pending` 생성 | **실행 시작 때** 생성 |
-| 다른 질문 진행 중 | `409 conversation_busy` | 대기열에 넣음; 새 질문 대기 3개면 `409 queue_full` |
+| 다른 질문 진행 중 | `409 conversation_busy` | 대기열에 넣음; 새 질문 대기 5개면 `409 queue_full` |
 | 결과 받기 | 응답 본문 또는 요청별 스트림 | `GET /api/chat/events` 구독, `GET /api/chat/jobs/{id}` 조회 |
 | 연결 끊김·로그아웃 | 스트림 생성을 `interrupted`로 중단 | 서버 작업은 계속; 재접속 후 저장 결과 조회 |
 | 재시도 대상 | 가장 최근 **생성된** 질문 | 가장 최근 **실행된** 질문 |
-| 한도 | 없음 | 일일 400·6시간 100 예약·정산, 접수 간격 10초 |
+| 한도 | 없음 | 일일 400·6시간 100 예약·정산, 수동 재시도 간격 10초 |
 | `502`·`504`·`/messages/stream` | 사용 | **제거**; 실패는 작업 `state`와 답변 `error_code`로 알림 |
 
 모든 경로는 Bearer access가 필요하다. 비인증 `401`(세션을 열기 전), 없는/타인 대화·질문·작업은 같은 `404`, 입력 오류 `422`, 저장 전 DB 실패 `503`이다. 구독 이벤트에도 본인 작업만 온다.
@@ -451,7 +451,7 @@ stateDiagram-v2
 
 ### 한도 — `limits`
 
-`daily`·`six_hour`는 `limit`, `used`(정산), `reserved`(미종결), `remaining`(= `limit` − `used` − `reserved`), `resets_at`(KST 00:00 / 00·06·12·18시를 UTC로)이다. `queue`는 `running`, `questions_waiting`(`queued`·`paused` 새 질문), `questions_max: 3`, `retries_waiting`(`queued` 재시도), `retries_max: 1`이다. `next_attempt_at`은 직전 접수 + 10초이며 지금 접수할 수 있으면 `null`이다.
+`daily`·`six_hour`는 `limit`, `used`(정산), `reserved`(미종결), `remaining`(= `limit` − `used` − `reserved`), `resets_at`(KST 00:00 / 00·06·12·18시를 UTC로)이다. `queue`는 `running`, `questions_waiting`(`queued`·`paused` 새 질문), `questions_max: 5`, `retries_waiting`(`queued` 재시도), `retries_max: 1`이다. `next_attempt_at`은 수동 재시도에만 적용한다. 직전 새 질문 또는 재시도 접수에서 10초가 남아 있으면 접수 가능 시각을 반환하며, 시간이 지나면 `null`이다.
 
 ```json
 {
@@ -472,7 +472,7 @@ stateDiagram-v2
   "queue": {
     "running": 1,
     "questions_waiting": 1,
-    "questions_max": 3,
+    "questions_max": 5,
     "retries_waiting": 0,
     "retries_max": 1
   },
@@ -486,9 +486,9 @@ stateDiagram-v2
 
 요청과 입력 기준(`content` 최대 4000자·공백만 거부·원문 보존, `request_key` 1~200자, NUL 거부)은 그대로다. 새 접수는 질문 행, 작업, **일일·6시간 예약**을 한 트랜잭션으로 저장한다. 하나라도 거부되면 아무것도 저장하지 않는다. 같은 대화가 앞 질문 실패로 정지 중이면 새 질문은 `paused`다.
 
-`202 Accepted` 본문은 `{question, answer: null, job, limits}`다. **같은 키·같은 본문 재전송**은 새 예약·호출·차감 없이 그 작업을 같은 형식으로 돌려준다. 한도가 0이거나 10초 전이어도 된다. 작업이 끝났으면 `200`, 아니면 `202`이며, 시작된 작업의 `answer`는 그 시도의 답변이다. #53 이전에 저장된 질문의 재전송은 `job: null`과 최신 답변이다.
+`202 Accepted` 본문은 `{question, answer: null, job, limits}`다. **같은 키·같은 본문 재전송**은 새 예약·호출·차감 없이 그 작업을 같은 형식으로 돌려준다. 한도가 0이거나 새 질문 대기 자리가 가득 차도 재조회할 수 있다. 작업이 끝났으면 `200`, 아니면 `202`이며, 시작된 작업의 `answer`는 그 시도의 답변이다. #53 이전에 저장된 질문의 재전송은 `job: null`과 최신 답변이다.
 
-판정 순서: 인증 → 입력 → 대화 소유권 → 같은 키 재조회 → `409 request_key_conflict` → `409 queue_full` → `429 attempt_too_soon` → `429 quota_exceeded` → 예약·입장.
+판정 순서: 인증 → 입력 → 대화 소유권 → 같은 키 재조회 → `409 request_key_conflict` → `409 queue_full` → `429 quota_exceeded` → 예약·입장.
 
 ### 수동 재시도 — `POST /api/conversations/501/messages/9003/retry`
 
@@ -547,7 +547,7 @@ stateDiagram-v2
 
 | 보장 | 동작 |
 | --- | --- |
-| 원자적 입장 | 질문·작업·두 기간 예약을 한 트랜잭션으로 저장. 회원 행 → 대화 → 한도 행 순으로 잠가 동시 탭·기기에서도 대기 3개·재시도 1개·10초 간격을 넘지 않는다. |
+| 원자적 입장 | 질문·작업·두 기간 예약을 한 트랜잭션으로 저장. 회원 행 → 대화 → 한도 행 순으로 잠가 동시 탭·기기에서도 새 질문 대기 5개와 별도 재시도 대기 1개를 지킨다. 수동 재시도 접수에 직전 접수 후 10초를 적용한다. |
 | 실행 시 문맥 | 실행 시작 때 이전 완료 질문·답변만 `Q1 → A1 → Q2 → A2` 쌍 순서로 읽고 현재 질문을 한 번 붙인다. 실패·중단·진행·`delta`는 제외한다. 과거 쌍과 현재 질문이 합계 16,000자를 넘으면 가장 오래된 쌍부터 쌍 단위로 빼고, 현재 질문과 저장된 이력은 유지한다([GPT 기준](ai.md#ai에-보낼-입력-길이-68)). |
 | 저장 뒤 완료 알림 | 답변 저장과 정산이 커밋된 뒤에만 `completed` 이벤트를 보낸다. 커밋이 실패하면 알리지 않고 작업은 `running`으로 남아 복구가 종결한다. |
 | 한 번만 정산 | 작업마다 차감 또는 예약 해제는 정확히 한 번이다. 결과 불명 동안 예약을 유지한다. 초기화를 넘긴 예약 해제는 새 기간 잔량을 늘리지 않는다. |
@@ -559,12 +559,12 @@ stateDiagram-v2
 
 | 상태 | `error.code` | 뜻 |
 | --- | --- | --- |
-| 409 | `queue_full` | 새 질문 대기 3개 |
+| 409 | `queue_full` | 새 질문 대기 5개 |
 | 409 | `retry_queue_full` | 재시도 대기 1개 |
 | 409 | `job_not_cancelable` | 실행 중이거나 이미 끝난 작업 |
 | 409 | `skip_not_allowed` | 건너뛸 수 있는 실패 질문이 아니거나 그 재시도가 대기·실행 중 |
 | 409 | `retry_not_latest` | 같은 대화의 뒤 질문이 이미 실행을 시작함 |
-| 429 | `attempt_too_soon` | 직전 접수 후 10초 전; `Retry-After`는 `next_attempt_at`까지 남은 초 |
+| 429 | `attempt_too_soon` | 수동 재시도 요청이 직전 접수 후 10초가 되기 전에 도착; `Retry-After`는 `next_attempt_at`까지 남은 초 |
 | 429 | `quota_exceeded` | 일일 또는 6시간 잔량 0; `Retry-After`는 잔량 0인 기간이 모두 초기화될 때까지의 초 |
 
 `Retry-After`는 1 이상의 정수 초(올림)이며 CORS `Access-Control-Expose-Headers`에 포함된다.
@@ -580,7 +580,7 @@ stateDiagram-v2
 - [ ] 질문 4000자 경계와 초과, 공백만인 질문, 키 1~200자 경계와 초과, 두 필드의 NUL 거부를 확인한다. 원문은 보존하고 같은 키·다른 본문은 409, 같은 키·같은 본문은 기존 결과다.
 - [ ] 성공 답변은 저장 후 재조회되며 실패·중단 답변은 완료나 다음 문맥으로 취급하지 않는다.
 - [ ] 제공자 호출 중 DB 트랜잭션·잠금을 열어 두지 않고 30초 기한을 실행기가 강제한다. 기한 + 15초가 지난 `running`은 복구가 종결하고 늦은 결과가 덮어쓰지 못한다.
-- [ ] 접수와 두 기간 예약이 함께 저장되거나 함께 거부되고, 같은 키는 한도 0·10초 전에도 기존 작업을 돌려준다.
+- [ ] 접수와 두 기간 예약이 함께 저장되거나 함께 거부되고, 새 질문과 수동 재시도의 같은 키는 각각 대기 자리·한도에 관계없이 기존 작업을 돌려준다. 수동 재시도의 같은 키는 10초 내에도 재조회할 수 있다.
 - [ ] 실패는 같은 대화의 뒤 질문만 정지하고, 재시도 성공이나 건너뛰기만 재개한다. 뒤 질문이 시작되면 앞 질문 재시도는 `409 retry_not_latest`다.
 - [ ] `completed` 이벤트는 저장·정산 커밋 뒤에만 오고, 작업마다 차감 또는 예약 해제는 한 번이다. 연결 끊김·로그아웃은 작업을 멈추지 않고 재연결 `snapshot`이 저장 결과를 준다.
 
@@ -597,6 +597,7 @@ stateDiagram-v2
 | 5 | 2026-10-30 | #68: 실행 시 문맥에 PR 리뷰에서 승인된 16,000자 입력 길이 상한을 더하고, 실제 어댑터 `stream` 추가와 공개 mock 유지를 반영했다. API 형식·상태·오류 코드는 바뀌지 않았다. |
 | 6 | 2026-11-02 | #72: `/api/ready`가 DB `SELECT 1`에 더해 인증 설정·제품 스키마·대기열 실행기를 확인하도록 상태 확인 절을 추가했다. 200 본문과 `database_unavailable`은 유지하고 503에 `not_ready`·`checks`를 더했다. |
 | 7 | 2026-12-03 | [#136](https://github.com/next-stop-siren/Next-Stop-Siren/issues/136): `users.is_admin` 기본 false·현재 DB 권한 검사·명시적 ID 유지보수와 이메일 guard 결합 이행을 추가했다. 실제 운영 적용·계정 생성은 실행하지 않았다. |
+| 8 | 2026-12-05 | [#141](https://github.com/next-stop-siren/Next-Stop-Siren/issues/141): 새 질문 접수 간격을 없애고 회원당 새 질문 대기를 5개로 늘렸다. 수동 재시도에 직전 접수 후 10초와 별도 대기 1개를 유지했다. |
 
 ## 운영자 상태 (OPS-067)
 

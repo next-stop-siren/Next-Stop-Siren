@@ -78,7 +78,7 @@ LIMITS = chat_views.Limits(
 LIMITS_JSON = {
     "daily": {"limit": 400, "used": 13, "reserved": 1, "remaining": 386, "resets_at": "2026-10-20T15:00:00Z"},
     "six_hour": {"limit": 100, "used": 6, "reserved": 1, "remaining": 93, "resets_at": "2026-10-20T09:00:00Z"},
-    "queue": {"running": 0, "questions_waiting": 1, "questions_max": 3, "retries_waiting": 0, "retries_max": 1},
+    "queue": {"running": 0, "questions_waiting": 1, "questions_max": 5, "retries_waiting": 0, "retries_max": 1},
     "next_attempt_at": "2026-10-20T03:00:50Z",
 }
 PAUSED_JSON = {
@@ -585,7 +585,7 @@ def test_the_subscription_route_closes_at_the_tokens_expiry(api, auth_user_a, mo
 
 
 def test_the_ledger_adapter_returns_reservation_ids(monkeypatch):
-    monkeypatch.setattr(quota, "reserve", lambda session, user_id, *, now: SimpleNamespace(id=55))
+    monkeypatch.setattr(quota, "reserve", lambda session, user_id, *, now, enforce_interval: SimpleNamespace(id=55))
     monkeypatch.setattr(quota, "settle", lambda session, reservation_id: reservation_id == 55)
     monkeypatch.setattr(quota, "refund", lambda session, reservation_id, reason: reason == "canceled")
     ledger = quota.MemberQuota()
