@@ -411,8 +411,8 @@ def test_concurrent_resolution_pairs_update_quota_usage_once(committed_quota_ses
             assert (limits.six_hour.used, limits.six_hour.remaining) == (0, SIX_HOUR_LIMIT)
 
 
-def test_concurrent_questions_admit_one_job_with_one_reservation_and_store_nothing_else(committed_quota_sessions):
-    """Queue admission and quota reservation commit together (#53): a refused one leaves no question or job."""
+def test_concurrent_questions_commit_one_reservation_each_up_to_queue_capacity(committed_quota_sessions):
+    """A full-queue refusal leaves neither a question, job, nor reservation."""
     sessions = committed_quota_sessions
     with sessions() as setup:
         user_id = add_user(setup)
@@ -433,13 +433,13 @@ def test_concurrent_questions_admit_one_job_with_one_reservation_and_store_nothi
     results = run_together(WORKERS, ask)
 
     admitted = [result for result in results if isinstance(result, int)]
-    refused = [result for result in results if isinstance(result, QuotaRejected)]
-    assert len(admitted) == 1 and len(refused) == WORKERS - 1
-    assert {error.reason for error in refused} == {"attempt_too_soon"}
+    refused = [result for result in results if isinstance(result, chat_queue.QueueFull)]
+    assert len(admitted) == 5 and len(refused) == WORKERS - 5
     with sessions() as reader:
-        job = reader.get(ChatJob, admitted[0])
-        reservation = reader.get(QuotaReservation, job.reservation_id)
-        assert (job.state, reservation.state) == ("queued", "reserved")
-        assert reader.scalar(select(func.count()).select_from(QuotaReservation)) == 1
-        assert reader.scalar(select(func.count()).select_from(ChatJob)) == 1
-        assert reader.scalar(select(func.count()).select_from(Message)) == 1
+        for job_id in admitted:
+            job = reader.get(ChatJob, job_id)
+            reservation = reader.get(QuotaReservation, job.reservation_id)
+            assert (job.state, reservation.state) == ("queued", "reserved")
+        assert reader.scalar(select(func.count()).select_from(QuotaReservation)) == 5
+        assert reader.scalar(select(func.count()).select_from(ChatJob)) == 5
+        assert reader.scalar(select(func.count()).select_from(Message)) == 5

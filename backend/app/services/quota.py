@@ -87,7 +87,7 @@ class WindowLimit:
 class QuotaLimits:
     daily: WindowLimit
     six_hour: WindowLimit
-    # Last admission + 10 seconds; None when a new generation may be admitted now.
+    # Retry cooldown after the last admission; None once the interval has elapsed.
     next_attempt_at: datetime | None
 
 
@@ -114,10 +114,12 @@ def _limits(session: Session, user_id: int, now: datetime, last_reserved_at: dat
     )
 
 
-def reserve(session: Session, user_id: int, *, now: datetime | None = None) -> QuotaReservation:
+def reserve(
+    session: Session, user_id: int, *, now: datetime | None = None, enforce_interval: bool = True
+) -> QuotaReservation:
     """Reserve one generation in both current periods, or raise `QuotaRejected`.
 
-    The 10-second interval is checked before the limits. The member's quota row is
+    For manual retries, the 10-second interval is checked before the limits. The member's quota row is
     locked first, so concurrent admissions from any tab, device or conversation are
     counted one after another. `now` replaces the database clock in tests.
     """
@@ -125,7 +127,7 @@ def reserve(session: Session, user_id: int, *, now: datetime | None = None) -> Q
     if now is None:
         now = repository.database_time(session)
     limits = _limits(session, user_id, now, quota.last_reserved_at)
-    if limits.next_attempt_at is not None:
+    if enforce_interval and limits.next_attempt_at is not None:
         raise QuotaRejected("attempt_too_soon", _seconds_until(limits.next_attempt_at, now))
     empty = [window.resets_at for window in (limits.daily, limits.six_hour) if window.remaining == 0]
     if empty:
@@ -156,8 +158,8 @@ def limits(session: Session, user_id: int, *, now: datetime | None = None) -> Qu
 class MemberQuota:
     """This module in the shape of the chat queue's `QuotaLedger`, which takes reservation IDs."""
 
-    def reserve(self, session: Session, user_id: int, *, now: datetime) -> int:
-        return reserve(session, user_id, now=now).id
+    def reserve(self, session: Session, user_id: int, *, now: datetime, enforce_interval: bool = True) -> int:
+        return reserve(session, user_id, now=now, enforce_interval=enforce_interval).id
 
     def settle(self, session: Session, reservation_id: int) -> bool:
         return settle(session, reservation_id)

@@ -173,15 +173,19 @@ test('새 질문 대기 수는 대기와 일시 정지를 함께 세고 실행 �
   expect(summary).toEqual({ running: 1, waitingQuestions: 2, waitingRetries: 0 })
 })
 
-test('새 질문 대기가 3개면 접수를 거절한다', () => {
+test('새 질문 대기가 5개면 접수를 거절한다', () => {
   const waiting = Array.from({ length: QUESTIONS_MAX }, (_, index) => message(`w${index}`, 'queued'))
 
   expect(checkEnqueue([conversation('c1', waiting.slice(0, QUESTIONS_MAX - 1))])).toBeNull()
   expect(checkEnqueue([conversation('c1', waiting)])).toBe('queue_full')
   // 일시 정지도 새 질문 대기 자리를 쓴다.
-  expect(checkEnqueue([conversation('c1', [...waiting.slice(0, 2), message('p', 'paused')])])).toBe('queue_full')
+  expect(checkEnqueue([conversation('c1', [...waiting.slice(0, QUESTIONS_MAX - 1), message('p', 'paused')])])).toBe(
+    'queue_full',
+  )
   // 실행 중 작업은 대기 자리를 쓰지 않는다.
-  expect(checkEnqueue([conversation('c1', [...waiting.slice(0, 2), message('r', 'running')])])).toBeNull()
+  expect(
+    checkEnqueue([conversation('c1', [...waiting.slice(0, QUESTIONS_MAX - 1), message('r', 'running')])]),
+  ).toBeNull()
 })
 
 test('한도는 완료를 차감, 실행 전·실행 중을 예약으로 세고 실패·취소·만료는 환불한다', () => {

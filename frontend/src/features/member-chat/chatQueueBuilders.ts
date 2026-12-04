@@ -47,7 +47,7 @@ export function makeLimits(overrides: Partial<ChatLimits> = {}): ChatLimits {
   return {
     daily: { limit: 400, used: 0, reserved: 0, remaining: 400, resets_at: '2026-10-20T15:00:00Z' },
     six_hour: { limit: 100, used: 0, reserved: 0, remaining: 100, resets_at: '2026-10-20T09:00:00Z' },
-    queue: { running: 0, questions_waiting: 0, questions_max: 3, retries_waiting: 0, retries_max: 1 },
+    queue: { running: 0, questions_waiting: 0, questions_max: 5, retries_waiting: 0, retries_max: 1 },
     next_attempt_at: null,
     ...overrides,
   }

@@ -278,7 +278,7 @@ curl -f http://127.0.0.1:8000/api/ready    # {"status":"ready"}
 | 7 답변 확인 | `GET /api/chat/jobs/{job_id}` | `queued`·`running`이면 잠시 뒤 같은 작업을 다시 조회한다. `completed`일 때 저장된 `answer.content`를 확인한다. `failed`·`interrupted` 등 다른 종결 상태이면 오류와 허용 동작을 확인한다. |
 | 8 저장 확인 | `GET /api/conversations/{conversation_id}/messages` | 같은 질문·답변 ID와 내용 재조회 |
 
-질문은 접수 뒤 서버의 대기열 실행기가 답한다. 새 질문을 직전 접수 뒤 10초 안에 또 보내면 `429 attempt_too_soon`이며 `Retry-After` 초만큼 기다린다.
+질문은 접수 뒤 서버의 대기열 실행기가 답한다. 새 질문은 접수 간격 없이 회원 전체에서 5개까지 대기하고, 자리가 가득 차면 `409 queue_full`을 반환한다. 수동 재시도만 직전 접수 후 10초를 기다린다. 더 일찍 요청하면 `429 attempt_too_soon`과 남은 초를 담은 `Retry-After`를 반환한다.
 
 로그인 본문 예시다. 신규 가입은 먼저 서버의 로컬 테스트 SMTP 수신함을 구성하고 `/api/auth/register/email`로 이메일만 보내 받은 코드를 아래 본문에 `verification_token`으로 추가한다. 실제 외부 주소로는 승인 없이 메일을 보내지 않는다. 비밀번호는 12~128자·UTF-8 1024바이트 이하다.
 

@@ -18,7 +18,7 @@ export interface MemberChatMockState {
 export const DAILY_LIMIT = 400
 export const SIX_HOUR_LIMIT = 100
 export const RUNNING_MAX = 1
-export const QUESTIONS_MAX = 3
+export const QUESTIONS_MAX = 5
 export const RETRIES_MAX = 1
 export const WAIT_LIMIT_MS = 5 * 60 * 1000
 

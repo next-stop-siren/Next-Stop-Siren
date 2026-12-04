@@ -17,7 +17,6 @@ from app.repositories.chat_jobs import database_time
 from app.services import chat, chat_queue, quota
 from app.services.chat_queue import Claimed, PROVIDER_FAILED
 from auth_chat_boundary_helpers import (
-    allow_next_admission,
     boundary_database as boundary_database,
     members as members,
 )
@@ -43,82 +42,76 @@ def race_three(*works):
         return [future.result(timeout=30) for future in [pool.submit(run, work) for work in works]]
 
 
-def test_real_http_concurrent_admissions_enforce_member_rate_and_waiting_limit(members, live_api):
-    actor = members.users[0]
+def test_real_http_concurrent_admissions_fill_five_waiting_slots_without_question_cooldown(members, live_api):
+    actor, other = members.users
     base_url = str(live_api.client.base_url)
     headers = bearer(actor.token)
 
-    def new_conversation(client):
-        response = client.post("/api/conversations", headers=headers, json={})
+    def new_conversation(client, owner_headers):
+        response = client.post("/api/conversations", headers=owner_headers, json={})
         assert response.status_code == 201
         return response.json()["conversation"]["id"]
 
+    def send(client, conversation_id, key, content=None, owner_headers=headers):
+        return client.post(
+            f"/api/conversations/{conversation_id}/messages",
+            headers=owner_headers,
+            json={"content": content or f"HTTP 합성 질문 {key}", "request_key": key},
+        )
+
     with httpx.Client(base_url=base_url, timeout=5, trust_env=False) as setup_client:
-        conversations = [new_conversation(setup_client) for _ in range(4)]
+        conversations = [new_conversation(setup_client, headers) for _ in range(5)]
 
     start = Barrier(2)
 
     def submit(conversation_id, key):
         start.wait(timeout=10)
         with httpx.Client(base_url=base_url, timeout=5, trust_env=False) as client:
-            return client.post(
-                f"/api/conversations/{conversation_id}/messages",
-                headers=headers,
-                json={"content": f"HTTP 합성 질문 {key}", "request_key": key},
-            )
+            return send(client, conversation_id, key)
 
-    # Two separate authenticated clients race distinct conversations for one member.
-    # The fixture's original queued question is admitted at setup time; move only its
-    # persisted timestamp back so the race starts with an open 10-second gate.
-    allow_next_admission(members.factory, actor.user_id)
-    attempts = list(zip(conversations[:2], ("race-a", "race-b")))
+    # The fixture already admitted one job. Two different conversations can admit together.
+    attempts = list(zip(conversations[:2], ("race-a", "race-b"), strict=True))
     with ThreadPoolExecutor(max_workers=2) as pool:
-        raced = list(pool.map(lambda args: (args, submit(*args)), attempts))
-    accepted = [(args, response) for args, response in raced if response.status_code == 202]
-    refused = [response for _, response in raced if response.status_code == 429]
-    assert len(accepted) == len(refused) == 1
-    assert refused[0].json()["error"]["code"] == "attempt_too_soon"
-    (winner_conversation, winner_key), winner_response = accepted[0]
-    winner = winner_response.json()
+        first_race = list(pool.map(lambda args: submit(*args), attempts))
+    assert [response.status_code for response in first_race] == [202, 202]
+    winner_conversation, winner_key = attempts[0]
+    winner = first_race[0].json()
 
-    # A concurrent resend of the accepted key succeeds inside the gate and creates no second reservation.
+    # Three more authenticated sessions race for the last two places.
+    start = Barrier(3)
+    attempts = list(zip(conversations[2:], ("race-c", "race-d", "race-e"), strict=True))
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        last_race = list(pool.map(lambda args: submit(*args), attempts))
+    assert sorted(response.status_code for response in last_race) == [202, 202, 409]
+    refused = next(response for response in last_race if response.status_code == 409)
+    assert refused.json()["error"]["code"] == "queue_full"
+
+    # A concurrent resend returns the same key even after capacity is reached.
     start = Barrier(2)
     with ThreadPoolExecutor(max_workers=2) as pool:
-        duplicates = list(
-            pool.map(
-                lambda _: submit(winner_conversation, winner_key),
-                range(2),
-            )
-        )
+        duplicates = list(pool.map(lambda _: submit(winner_conversation, winner_key), range(2)))
     assert all(response.status_code == 202 for response in duplicates)
     assert {response.json()["job"]["id"] for response in duplicates} == {winner["job"]["id"]}
 
-    # Open the time gate only to isolate the 3-wait capacity check from rate refusal.
-    allow_next_admission(members.factory, actor.user_id)
     with httpx.Client(base_url=base_url, timeout=5, trust_env=False) as client:
-        third = client.post(
-            f"/api/conversations/{conversations[2]}/messages",
-            headers=headers,
-            json={"content": "세 번째 대기 질문", "request_key": "third"},
-        )
-        assert third.status_code == 202
-        full = client.post(
-            f"/api/conversations/{conversations[3]}/messages",
-            headers=headers,
-            json={"content": "네 번째 대기 질문", "request_key": "fourth"},
-        )
-        assert full.status_code == 409 and full.json()["error"]["code"] == "queue_full"
+        collision = send(client, winner_conversation, winner_key, "다른 본문")
+        assert collision.status_code == 409 and collision.json()["error"]["code"] == "request_key_conflict"
         limits = client.get("/api/chat/limits", headers=headers)
         assert limits.status_code == 200
-        assert limits.json()["queue"]["questions_waiting"] == 3
+        assert limits.json()["queue"]["questions_waiting"] == limits.json()["queue"]["questions_max"] == 5
+
+        other_headers = bearer(other.token)
+        other_conversation = new_conversation(client, other_headers)
+        assert send(client, other_conversation, winner_key, owner_headers=other_headers).status_code == 202
+        assert send(client, winner_conversation, "not-owner", owner_headers=other_headers).status_code == 404
 
     with members.factory() as reader:
-        assert reader.scalar(select(func.count()).select_from(ChatJob).where(ChatJob.user_id == actor.user_id)) == 3
+        assert reader.scalar(select(func.count()).select_from(ChatJob).where(ChatJob.user_id == actor.user_id)) == 5
         assert (
             reader.scalar(
                 select(func.count()).select_from(QuotaReservation).where(QuotaReservation.user_id == actor.user_id)
             )
-            == 3
+            == 5
         )
         assert set(reader.scalars(select(QuotaReservation.state).where(QuotaReservation.user_id == actor.user_id))) == {
             "reserved"
@@ -130,7 +123,7 @@ def test_real_http_concurrent_admissions_enforce_member_rate_and_waiting_limit(m
                 .join(Conversation, Message.conversation_id == Conversation.id)
                 .where(Conversation.user_id == actor.user_id, Message.role == "user")
             )
-            == 3
+            == 5
         )
 
     # Fill the remaining six-hour window with settled rows; the stored key must still resolve.
@@ -147,7 +140,7 @@ def test_real_http_concurrent_admissions_enforce_member_rate_and_waiting_limit(m
                     created_at=prototype.six_hour_start,
                     resolved_at=prototype.six_hour_start,
                 )
-                for _ in range(quota.SIX_HOUR_LIMIT - 3)
+                for _ in range(quota.SIX_HOUR_LIMIT - 5)
             ]
         )
         setup.commit()

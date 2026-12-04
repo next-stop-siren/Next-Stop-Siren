@@ -630,7 +630,7 @@ test('전송이 서버 오류로 실패하면 입력이 풀리고, 다시 보낼
   expect(first?.body.content).toBe('  같은 질문  ')
 })
 
-test('응답이 오지 않으면 시간 초과로 입력을 풀고, 한도 0·10초 간격이어도 같은 키로 다시 확인할 수 있다', async () => {
+test('응답이 오지 않으면 시간 초과로 입력을 풀고, 한도 0이어도 같은 키로 다시 확인할 수 있다', async () => {
   const user = userEvent.setup()
   let posts = 0
   const exhausted = makeLimits({
@@ -750,11 +750,11 @@ test('한도 표시는 새 질문 대기·재시도 대기·실행 중을 따로
   events.last.emit(
     snapshot(
       [],
-      makeLimits({ queue: { running: 1, questions_waiting: 2, questions_max: 3, retries_waiting: 1, retries_max: 1 } }),
+      makeLimits({ queue: { running: 1, questions_waiting: 2, questions_max: 5, retries_waiting: 1, retries_max: 1 } }),
     ),
   )
 
-  expect(screen.getByText(/새 질문 대기 2\/3 · 재시도 대기 1\/1 · 실행 중 1/)).toBeTruthy()
+  expect(screen.getByText(/새 질문 대기 2\/5 · 재시도 대기 1\/1 · 실행 중 1/)).toBeTruthy()
 })
 
 test('한도·대기 상태에 따라 입력을 막고, 재시도 대기가 가득 찬 것은 새 질문을 막지 않는다', async () => {
@@ -780,10 +780,10 @@ test('한도·대기 상태에 따라 입력을 막고, 재시도 대기가 가�
 
   events.last.emit({
     type: 'limits',
-    data: makeLimits({ queue: { ...queue, questions_waiting: 3, questions_max: 3 } }),
+    data: makeLimits({ queue: { ...queue, questions_waiting: 5, questions_max: 5 } }),
   })
   expect(sendButton().disabled).toBe(true)
-  expect(screen.getByText('대기 중인 질문이 3개입니다. 답변 뒤에 보내 주세요.')).toBeTruthy()
+  expect(screen.getByText('대기 중인 질문이 5개입니다. 답변 뒤에 보내 주세요.')).toBeTruthy()
 
   events.last.emit({
     type: 'limits',
@@ -795,12 +795,13 @@ test('한도·대기 상태에 따라 입력을 막고, 재시도 대기가 가�
   expect(screen.getByText('질문 한도를 모두 썼습니다. 다음 초기화: 오후 6:00')).toBeTruthy()
 })
 
-test('10초 간격이 지나면 다시 그려 남은 초 안내를 지우고 보낼 수 있게 한다', async () => {
+test('수동 재시도 간격 중에도 새 질문을 보낼 수 있다', async () => {
   const user = userEvent.setup()
 
-  mockApi((url) => {
+  const fetchSpy = mockApi((url, init) => {
     if (url === '/api/conversations?limit=20') return json(200, page([conversation('501')]))
     if (url === '/api/conversations/501/messages?limit=100') return json(200, page([]))
+    if (url === '/api/conversations/501/messages' && init?.method === 'POST') return acceptQuestion('501', init)
     return undefined
   })
 
@@ -809,28 +810,25 @@ test('10초 간격이 지나면 다시 그려 남은 초 안내를 지우고 보
   await waitFor(() => expect(events.connections).toHaveLength(1))
   await user.type(textarea(), '질문')
 
-  // 서버 시각 기준으로 1초 뒤에 보낼 수 있다.
   const now = new Date().toISOString()
-  events.last.emit(snapshot([], makeLimits({ next_attempt_at: new Date(Date.parse(now) + 1000).toISOString() }), now))
-  expect(screen.getByText(/초 뒤에 보낼 수 있습니다/)).toBeTruthy()
-  expect(sendButton().disabled).toBe(true)
-
-  await waitFor(() => expect(sendButton().disabled).toBe(false), { timeout: 3000 })
+  events.last.emit(snapshot([], makeLimits({ next_attempt_at: new Date(Date.parse(now) + 10000).toISOString() }), now))
   expect(screen.queryByText(/초 뒤에 보낼 수 있습니다/)).toBeNull()
+  expect(sendButton().disabled).toBe(false)
+  await user.click(sendButton())
+  await waitFor(() => expect(questionPosts(fetchSpy)).toHaveLength(1))
 })
 
-test('429 거절은 서버가 알려 준 남은 초를 보여 주고 입력을 잠그지 않는다', async () => {
+test.each([
+  [409, 'queue_full', '대기 중인 질문이 많습니다. 답변을 받은 뒤 다시 보내 주세요.'],
+  [429, 'quota_exceeded', '질문 사용 한도를 모두 썼습니다.'],
+])('새 질문 거절 %i %s은 입력을 보존하고 접수 미확인 상태로 바꾸지 않는다', async (status, code, message) => {
   const user = userEvent.setup()
 
-  mockApi((url, init) => {
+  const fetchSpy = mockApi((url, init) => {
     if (url === '/api/conversations?limit=20') return json(200, page([conversation('501')]))
     if (url === '/api/conversations/501/messages?limit=100') return json(200, page([]))
     if (url === '/api/conversations/501/messages' && init?.method === 'POST') {
-      return json(
-        429,
-        { error: { code: 'attempt_too_soon', message: '잠시 후 다시 보내 주세요.' } },
-        { 'Retry-After': '7' },
-      )
+      return json(status, { error: { code, message } })
     }
     return undefined
   })
@@ -840,10 +838,15 @@ test('429 거절은 서버가 알려 준 남은 초를 보여 주고 입력을 �
   await user.type(textarea(), '질문')
   await user.click(sendButton())
 
-  expect((await screen.findByRole('alert')).textContent).toBe('7초 뒤에 보낼 수 있습니다.')
-  // 전송 거절은 대화를 다시 불러와도 풀리지 않으므로 다시 불러오기를 권하지 않는다.
+  expect((await screen.findByRole('alert')).textContent).toBe(message)
   expect(screen.queryByRole('button', { name: '대화 다시 불러오기' })).toBeNull()
   expect(textarea().disabled).toBe(false)
+  expect(textarea().value).toBe('질문')
+  expect(sendButton().textContent).toBe('질문 보내기')
+  await user.click(sendButton())
+  await waitFor(() => expect(questionPosts(fetchSpy)).toHaveLength(2))
+  const [first, second] = questionPosts(fetchSpy)
+  expect(second?.body.request_key).not.toBe(first?.body.request_key)
 })
 
 test('성공한 뒤의 새 질문은 새 request_key를 쓴다', async () => {

@@ -1,6 +1,6 @@
 # 데이터베이스 설계
 
-**Rev 7 · 2026-12-03 (KST), B71-FIX-068 관리자 DB 권한** · 기준 main: [`a63786d1`](https://github.com/next-stop-siren/Next-Stop-Siren/tree/a63786d1cf9bcba34cfdfba800ed223e5a8b8126) + [#136](https://github.com/next-stop-siren/Next-Stop-Siren/issues/136)의 변경
+**Rev 8 · 2026-12-05 (KST), B71-FIX-072 회원 채팅 대기열** · 기준 main: [`654780f`](https://github.com/next-stop-siren/Next-Stop-Siren/tree/654780f9ea29240173cc8e24dc366f57027d146f) + [#141](https://github.com/next-stop-siren/Next-Stop-Siren/issues/141)의 변경
 
 변경 근거: [PR #57](https://github.com/next-stop-siren/Next-Stop-Siren/pull/57) · [PR #59](https://github.com/next-stop-siren/Next-Stop-Siren/pull/59) · [PR #62](https://github.com/next-stop-siren/Next-Stop-Siren/pull/62) · [#66](https://github.com/next-stop-siren/Next-Stop-Siren/issues/66) · [#75](https://github.com/next-stop-siren/Next-Stop-Siren/issues/75). Rev는 이 문서의 계약·상태·범위 변경을 추적한다. 유지 규칙은 [협업 흐름](../03-development/workflow.md#문서-rev와-변경-이력)을 따른다.
 
@@ -126,11 +126,11 @@ ORDER BY m.id;
 
 | 테이블 | 역할 |
 | --- | --- |
-| `chat_quotas` | 회원당 한 행(`user_id` PK·`users` FK). 접수가 이 행을 `FOR UPDATE`로 잠가 같은 회원의 모든 탭·기기·대화의 예약을 하나씩 처리한다. `last_reserved_at`은 10초 간격 기준이다. |
+| `chat_quotas` | 회원당 한 행(`user_id` PK·`users` FK). 접수가 이 행을 `FOR UPDATE`로 잠가 같은 회원의 모든 탭·기기·대화의 예약을 하나씩 처리한다. `last_reserved_at`은 직전 새 질문 또는 재시도 접수 시각이며, 수동 재시도의 10초 간격을 계산한다. |
 | `chat_quota_reservations` | 예약 원장. 접수 당시 KST 일 시작 `day_start`와 6시간 시작 `six_hour_start`, `state`(`reserved`·`settled`·`refunded`), 예약 해제 사유 `refund_reason`(`failed`·`interrupted`·`canceled`·`expired`, 작업 상태와 같은 철자), `created_at`, `resolved_at`. |
 
 - 기간 사용량은 그 기간의 `refunded`가 아닌 예약 수다. 별도 카운터가 없어 원장과 어긋나지 않는다. 기간별 부분 인덱스 `state <> 'refunded'`로 센다.
-- 예약은 [API 계약](api.md#회원-채팅-대기열-53)의 판정 순서대로 마지막 예약 후 10초(`attempt_too_soon`), 그다음 일일 400·6시간 100(`quota_exceeded`)을 검사한다. 대기 자리(`queue_full`)는 그 앞에서 #52가 검사한다. 거부는 사유 코드와 `Retry-After`용 남은 초를 함께 알린다. `quota_exceeded`는 잔량이 0인 기간 중 더 늦은 초기화까지이며, 그 전에 예약 해제로 자리가 생길 수 있다.
+- [API 계약](api.md#회원-채팅-대기열-53)에 따라 대기 자리를 확인한 뒤 두 기간의 예약 가능 여부를 검사한다. 수동 재시도는 직전 예약의 10초 간격(`attempt_too_soon`)을 먼저 검사한다. 새 질문과 재시도 모두 일일 400·6시간 100(`quota_exceeded`)을 적용한다. 거부는 사유 코드와 `Retry-After`용 남은 초를 함께 알린다. `quota_exceeded`는 잔량이 0인 기간 중 더 늦은 초기화까지이며, 그 전에 예약 해제로 자리가 생길 수 있다.
 - `limits(...)`는 API의 `limits`의 `daily`·`six_hour`(`limit`, `used`=정산, `reserved`=미종결, `remaining`=`limit`−`used`−`reserved`, `resets_at`)와 `next_attempt_at`을 계산한다. `queue`는 #52가 채운다.
 - 정산·예약 해제는 `state = 'reserved'`인 행만 조건부로 바꾸므로 한 예약은 한 번만 종결된다. 행에 접수 기간이 저장되어 있어 초기화 뒤 옛 예약을 해제해도 새 기간의 잔량은 늘지 않는다.
 - 결과가 불명인 동안 예약은 `reserved`로 남는다. `canceled`·`expired` 예약 해제만 제공자 호출 전 종결이다. 성공·실패·중단·미종결은 회원 차감과 별개로 제공자 과금 가능성이 있다(`provider_may_have_charged`).
@@ -148,14 +148,14 @@ ORDER BY m.id;
 
 - `chat_jobs_shape_ck`가 상태별 필수·금지 필드, 접수 +5분 만료, 시작 +30초 기한을 DB에서도 강제한다. 질문·답변 FK는 `(id, conversation_id)` 복합 키로 같은 대화만 가리킨다.
 - 부분 유일 인덱스: 회원당 `running` 1개(`chat_jobs_one_running_uq`), 질문당 진행 중 작업 1개, 질문당 새 질문 작업 1개, 질문별 `retry_key` 1개, 답변 행당 작업 1개.
-- 새 질문 대기(`queued`·`paused`) 3개와 재시도 대기(`queued`) 1개는 회원 잠금 아래 센다. 실행 중 작업은 세지 않는다. 판정 순서는 API 계약대로 소유권 → 같은 키 → 키 충돌 → `queue_full`/`retry_queue_full` → #15 예약(`attempt_too_soon`, `quota_exceeded`)이고 예약 거부 시 질문·작업을 저장하지 않는다.
+- 새 질문 대기(`queued`·`paused`) 5개와 재시도 대기(`queued`) 1개는 회원 잠금 아래 센다. 실행 중 작업은 세지 않는다. 판정 순서는 API 계약대로 소유권 → 같은 키 → 키 충돌 → `queue_full`/`retry_queue_full` → #15 예약(재시도는 `attempt_too_soon`, 공통은 `quota_exceeded`)이고 예약 거부 시 질문·작업을 저장하지 않는다.
 - 실행 선택은 회원 잠금 아래 `queued`·미만료 작업의 ID 순(FIFO)이다. 같은 대화에 `queued` 재시도가 있으면 그 대화의 새 질문은 뒤로 미루지만 다른 대화의 앞선 작업과 실행 중 작업은 앞지르지 않는다. `paused`는 실행하지 않는다.
 - 시작 트랜잭션에서 `pending` 답변 행·새 `run_token`·30초 기한을 저장하고 그 질문 이전의 완료 쌍으로 문맥을 읽은 뒤 커밋한다. 제공자 호출 중에는 세션·잠금을 갖지 않는다. 결과 저장은 `state = 'running'`이고 `run_token`이 같을 때만 반영하므로 늦은 결과는 종결 상태·새 시도·완료 답변을 바꾸지 못한다.
 - 작업 종결과 예약 정산·예약 해제는 한 트랜잭션이다. 완료는 정산, 실패·중단·취소·만료는 같은 이름으로 예약 해제한다. 결과 불명인 `running` 동안 예약은 유지된다.
 - 실패·중단은 대화 정지를 만들고 그 대화의 `queued` 새 질문을 `paused`로 바꾼다. 정지 중 접수한 새 질문도 `paused`다. 재시도 성공·건너뛰기만 정지를 풀고, 재시도의 실패는 정지를 새 실패 작업으로 옮기며, 취소·만료는 그대로 둔다.
 - 취소는 `queued`·`paused`만, 만료는 접수 5분 뒤의 `queued`·`paused`에 적용한다. 정지나 재접속으로 연장하지 않는다. 시작·취소·만료는 같은 회원 잠금과 조건부 상태 변경으로 하나만 반영된다.
 - 복구: 기한 + 15초(`RECOVERY_GRACE_SECONDS`)가 지난 `running`만 조정한다. 저장된 완료 답변이 있으면 완료·정산, 그 밖에는 답변과 작업을 `interrupted`/`outcome_unknown`으로 종결·예약 해제한다. 제공자를 다시 부르지 않는다. 미만료 대기는 DB에 남아 재시작 뒤 `ChatJobWorker`가 이어서 실행한다.
-- 회원 한도와 10초 간격은 `QuotaLedger` 프로토콜로 호출해 대기열이 한도 모듈을 직접 가져오지 않는다. #53은 `quota.MemberQuota`로 실제 `quota` 모듈을 연결하고 `chat_jobs.reservation_id` → `chat_quota_reservations.id` FK(`chat_jobs_reservation_fk`, `ON DELETE RESTRICT`)를 더했다.
+- 회원 한도와 수동 재시도 10초 간격은 `QuotaLedger` 프로토콜로 호출해 대기열이 한도 모듈을 직접 가져오지 않는다. #53은 `quota.MemberQuota`로 실제 `quota` 모듈을 연결하고 `chat_jobs.reservation_id` → `chat_quota_reservations.id` FK(`chat_jobs_reservation_fk`, `ON DELETE RESTRICT`)를 더했다.
 - 같은 회원의 접수는 `chat_queue_members`를 먼저, #15 예약 안에서 `chat_quotas`를 나중에 잠근다.
 - 허용 동작(`allowed_actions`)은 저장하지 않고 조회할 때 행에서 계산한다. 구독의 `since`는 작업의 `accepted_at`·`started_at`·`finished_at`·`skipped_at`으로 바뀐 대화를 찾으므로 별도 변경 시각 컬럼이 없다.
 - #53 이전 동기 API가 남긴 작업 없는 `pending` 답변은 그 대화의 다음 실행 시작 트랜잭션에서 `interrupted`/`outcome_unknown`으로 닫아 `messages_one_pending_uq`가 실행을 막지 않게 한다.
@@ -206,6 +206,7 @@ Rev 3까지의 되돌림 SQL(`DROP TABLE` 세 대기열 테이블)은 작업·�
 | 5 | 2026-12-01 | B71-OBS-064에서 이메일 점유·확인 대기 2개와 기존 DB의 명시적 이메일 가드 이행 절을 추가했다. 이전 문서 머리말의 Rev 5와 해당 절을 이력에도 기록한다. |
 | 6 | 2026-12-02 | `4c0ba560`의 모델 등록·초기화·readiness를 대조해 본문의 오래된 10개/생성 전용 설명을 12개 및 이메일 가드 설치로 정정했다. 기존 중복 보존 예시와 새 가입 금지를 구분했다. Rev 5의 이메일 이행 절과 과거 Rev 기록은 보존하며 실제 DB 적용은 실행하지 않았다. |
 | 7 | 2026-12-03 | [#136](https://github.com/next-stop-siren/Next-Stop-Siren/issues/136): `users.is_admin` 기본 false·현재 DB 권한 검사·명시적 ID 유지보수와 이메일 guard 결합 이행을 추가했다. 실제 운영 적용·계정 생성은 실행하지 않았다. |
+| 8 | 2026-12-05 | [#141](https://github.com/next-stop-siren/Next-Stop-Siren/issues/141): 새 질문 대기 5개, 수동 재시도에만 10초 간격을 적용하는 예약 규칙을 반영했다. |
 
 ## 이메일 소유 확인 스키마·기존 DB 이행 (B71-OBS-064)
 

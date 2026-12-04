@@ -50,6 +50,7 @@ export interface ChatLimits {
   daily: ChatLimitWindow
   six_hour: ChatLimitWindow
   queue: ChatQueueCounts
+  /** 직전 접수로 시작된 수동 재시도 간격. 새 질문 접수는 이 시각을 기다리지 않는다. */
   next_attempt_at: string | null
 }
 
