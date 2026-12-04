@@ -126,21 +126,21 @@ def test_admission_reserves_both_periods_and_the_same_key_never_reserves_again_e
     assert body["limits"]["daily"]["remaining"] == 399 and body["limits"]["next_attempt_at"] is not None
     assert reservation(session, job_id).state == "reserved"
 
-    # A new question within 10 seconds is refused and stores nothing.
+    # A new question is accepted during the manual retry cooldown.
     soon = call("POST", f"/api/conversations/{seeded.a}/messages", json={"content": "또", "request_key": "k2"})
-    assert soon.status_code == 429 and error_of(soon)["code"] == "attempt_too_soon"
-    assert 1 <= int(soon.headers["Retry-After"]) <= 10
-    # The same key within 10 seconds is the stored job, with nothing reserved.
+    assert soon.status_code == 202
+    assert soon.json()["limits"]["next_attempt_at"] is not None
+    assert soon.json()["limits"]["six_hour"]["reserved"] == 2
+    # Replay returns the stored job without another reservation.
     again = call("POST", f"/api/conversations/{seeded.a}/messages", json={"content": "질문", "request_key": "k1"})
     assert again.status_code == 202 and again.json()["job"]["id"] == str(job_id)
     count = select(func.count()).select_from(QuotaReservation)
-    assert session.scalar(count) == 1
-    assert session.scalar(select(func.count()).select_from(Message)) == 1
+    assert session.scalar(count) == 2
+    assert session.scalar(select(func.count()).select_from(Message)) == 2
 
     # Fill the six-hour period, then the limit refuses a new key but not the stored one.
-    interval_passed(session, seeded.user_a)
     periods = quota.periods_at(job_repository.database_time(session))
-    for _ in range(quota.SIX_HOUR_LIMIT - 1):
+    for _ in range(quota.SIX_HOUR_LIMIT - 2):
         session.add(
             QuotaReservation(
                 user_id=seeded.user_a,
@@ -300,6 +300,31 @@ def test_a_completed_retry_is_the_pair_answer_and_the_failed_attempt_stays_in_th
         ("user", "completed"),
         ("assistant", "completed"),
     ]
+
+
+def test_manual_retry_cooldown_starts_after_new_question_and_after_retry(session, seeded):
+    first = call("POST", f"/api/conversations/{seeded.a}/messages", json={"content": "질문", "request_key": "k1"})
+    assert first.status_code == 202
+    question_id = first.json()["question"]["id"]
+    run(session, seeded.user_a, PROVIDER_FAILED)
+    url = f"/api/conversations/{seeded.a}/messages/{question_id}/retry"
+
+    early = call("POST", url, json={"retry_key": "r1"})
+    assert early.status_code == 429 and error_of(early)["code"] == "attempt_too_soon"
+    assert 1 <= int(early.headers["Retry-After"]) <= 10
+    assert call("GET", "/api/chat/limits").json()["six_hour"]["reserved"] == 0
+
+    interval_passed(session, seeded.user_a)
+    accepted = call("POST", url, json={"retry_key": "r1"})
+    assert accepted.status_code == 202
+    job_id = accepted.json()["job"]["id"]
+    assert call("POST", url, json={"retry_key": "r1"}).json()["job"]["id"] == job_id
+    assert call("POST", f"/api/chat/jobs/{job_id}/cancel", json={}).status_code == 200
+    assert reservation(session, int(job_id)).refund_reason == "canceled"
+
+    next_retry = call("POST", url, json={"retry_key": "r2"})
+    assert next_retry.status_code == 429 and error_of(next_retry)["code"] == "attempt_too_soon"
+    assert call("GET", "/api/chat/limits").json()["six_hour"]["reserved"] == 0
 
 
 def test_a_failure_holds_only_its_conversation_until_a_retry_succeeds(session, seeded):

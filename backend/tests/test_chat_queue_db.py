@@ -74,7 +74,7 @@ class FakeLedger:
         self.calls: list[tuple] = []
         self._lock = threading.Lock()
 
-    def reserve(self, session, user_id, *, now):
+    def reserve(self, session, user_id, *, now, enforce_interval=True):
         if self.refuse:
             raise Refused
         periods = quota.periods_at(now)
@@ -165,7 +165,7 @@ def test_the_database_rejects_jobs_of_the_wrong_shape(orm_test_session):
         nested.rollback()
 
 
-def test_three_new_questions_and_one_retry_wait_besides_the_running_job(orm_test_session):
+def test_five_new_questions_and_one_retry_wait_besides_the_running_job(orm_test_session):
     session, ledger = orm_test_session, FakeLedger()
     user_id = add_user(session)
     first, second, third = (add_conversation(session, user_id) for _ in range(3))
@@ -174,14 +174,14 @@ def test_three_new_questions_and_one_retry_wait_besides_the_running_job(orm_test
     failed_b = ask(session, ledger, user_id, second, "b", at(20))
     run(session, ledger, user_id, PROVIDER_FAILED, at(21))
 
-    for index in range(3):
+    for index in range(5):
         ask(session, ledger, user_id, third, f"wait-{index}", at(40 + index))
     with pytest.raises(QueueFull):
-        ask(session, ledger, user_id, third, "wait-3", at(50))
+        ask(session, ledger, user_id, third, "wait-5", at(50))
     # The running job is not a waiting one.
     claimed, _ = chat_queue.claim_next(session, ledger, user_id, now=at(51))
     assert claimed is not None
-    ask(session, ledger, user_id, third, "wait-3", at(52))
+    ask(session, ledger, user_id, third, "wait-5", at(52))
 
     retry = chat_queue.admit_retry(session, ledger, user_id, first, failed_a.question_message_id, "r1", now=at(53))
     assert retry.job.kind == "retry" and retry.job.state == "queued"
@@ -191,7 +191,7 @@ def test_three_new_questions_and_one_retry_wait_besides_the_running_job(orm_test
     reserved = len(ledger.calls)
     again = chat_queue.admit_retry(session, ledger, user_id, first, failed_a.question_message_id, "r1", now=at(55))
     assert (again.created, again.job.id, len(ledger.calls)) == (False, retry.job.id, reserved)
-    assert chat_queue.queue_counts(session, user_id) == chat_queue.QueueCounts(1, 3, 1)
+    assert chat_queue.queue_counts(session, user_id) == chat_queue.QueueCounts(1, 5, 1)
 
 
 def test_a_refused_reservation_stores_neither_question_nor_job(orm_test_session):
@@ -516,7 +516,7 @@ def test_concurrent_claims_start_one_job(committed_queue_sessions):
         assert reader.scalar(select(func.count()).where(Message.role == "assistant").select_from(Message)) == 1
 
 
-def test_concurrent_admissions_never_exceed_three_waiting_questions(committed_queue_sessions):
+def test_concurrent_admissions_never_exceed_five_waiting_questions(committed_queue_sessions):
     sessions = committed_queue_sessions
     ledger, user_id, conversation_id, _ = setup_member(sessions)
 
@@ -528,9 +528,9 @@ def test_concurrent_admissions_never_exceed_three_waiting_questions(committed_qu
 
     results = run_together(WORKERS, admit)
 
-    assert sum(isinstance(result, int) for result in results) == 3
-    assert sum(isinstance(result, QueueFull) for result in results) == WORKERS - 3
-    assert [call[0] for call in ledger.calls] == ["reserve"] * 3
+    assert sum(isinstance(result, int) for result in results) == 5
+    assert sum(isinstance(result, QueueFull) for result in results) == WORKERS - 5
+    assert [call[0] for call in ledger.calls] == ["reserve"] * 5
 
 
 def test_cancel_and_claim_racing_leave_one_result(committed_queue_sessions):

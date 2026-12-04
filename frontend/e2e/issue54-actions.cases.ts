@@ -485,7 +485,7 @@ async function providerStarts() {
   return (await response.json()) as { question: string; event: string; attempt: number; outcome: string }[]
 }
 
-test('B8: 여러 탭·독립 context에서 rate gate, 실행 1/대기 3/retry 1, FIFO와 대화 내 retry 우선을 확인한다', async ({
+test('B8: 여러 탭·독립 context에서 새 질문 동시 접수, 실행 1/대기 5/재시도 1, FIFO와 대화 내 retry 우선을 확인한다', async ({
   browser,
   page,
 }) => {
@@ -498,6 +498,7 @@ test('B8: 여러 탭·독립 context에서 rate gate, 실행 1/대기 3/retry 1,
   const raceQuestionB = uniqueQuestion('script')
   const followerQuestion = uniqueQuestion('script')
   const laterQuestion = uniqueQuestion('script')
+  const lastQuestion = uniqueQuestion('script')
   const queueFullQuestion = uniqueQuestion('script')
   const otherMemberQuestion = uniqueQuestion('script')
   configureProvider(failedQuestion, ['fail', 'hold'])
@@ -506,7 +507,7 @@ test('B8: 여러 탭·독립 context에서 rate gate, 실행 1/대기 3/retry 1,
   configureProvider(raceQuestionB, ['hold'])
   configureProvider(followerQuestion, ['hold'])
   configureProvider(laterQuestion, ['hold'])
-  configureProvider(queueFullQuestion, ['hold'])
+  configureProvider(lastQuestion, ['hold'])
   configureProvider(otherMemberQuestion, ['hold'])
 
   const gates: [string, `attempt_${number}`][] = [
@@ -515,6 +516,7 @@ test('B8: 여러 탭·독립 context에서 rate gate, 실행 1/대기 3/retry 1,
     [raceQuestionB, 'attempt_1'],
     [followerQuestion, 'attempt_1'],
     [laterQuestion, 'attempt_1'],
+    [lastQuestion, 'attempt_1'],
     [failedQuestion, 'attempt_2'],
     [otherMemberQuestion, 'attempt_1'],
   ]
@@ -525,8 +527,6 @@ test('B8: 여러 탭·독립 context에서 rate gate, 실행 1/대기 3/retry 1,
   try {
     const failed = await submit(page, failedQuestion)
     await waitForState(failedQuestion, 'failed')
-    await reopenAdmission(page, email)
-    await selectConversation(page, token, failed.job.conversation_id, failedQuestion)
     await newConversation(page)
     const running = await submit(page, runningQuestion)
     await waitForGate(runningQuestion, 'attempt_1')
@@ -541,7 +541,6 @@ test('B8: 여러 탭·독립 context에서 rate gate, 실행 1/대기 3/retry 1,
     await signIn(otherDevice, email)
     await openMemberChat(otherDevice)
 
-    await allowNext(email)
     for (const tab of [sameContextTab, otherDevice]) {
       await tab.reload()
       await openMemberChat(tab)
@@ -565,17 +564,15 @@ test('B8: 여러 탭·독립 context에서 rate gate, 실행 1/대기 3/retry 1,
     })
     ready.resolve()
     const raceResults = await Promise.all(responses)
-    const admitted = raceResults.filter((result) => result.status === 202)
-    const refused = raceResults.filter((result) => result.status === 429)
-    expect(admitted).toHaveLength(1)
-    expect(refused).toHaveLength(1)
-    expect(refused[0]?.body.error.code).toBe('attempt_too_soon')
-    const accepted = admitted[0]!
-    const firstWait = accepted.body as SubmitEnvelope
-    expect(firstWait.job.state).toBe('queued')
-    expect((await memberState(email)).question_count).toBe(3)
+    expect(raceResults.map(({ status }) => status)).toEqual([202, 202])
+    const accepted = raceResults
+      .map(({ question, body }) => ({ question, envelope: body as SubmitEnvelope }))
+      .sort((a, b) => Number(a.envelope.job.id) - Number(b.envelope.job.id))
+    expect(accepted.map(({ envelope }) => envelope.job.state)).toEqual(['queued', 'queued'])
+    expect((await memberState(email)).question_count).toBe(4)
 
-    await reopenAdmission(page, email)
+    await page.reload()
+    await openMemberChat(page)
     await selectConversation(page, token, failed.job.conversation_id, failedQuestion)
     const follower = await submit(page, followerQuestion)
     expect(follower.job.state).toBe('paused')
@@ -583,7 +580,6 @@ test('B8: 여러 탭·독립 context에서 rate gate, 실행 1/대기 3/retry 1,
       failed.question.id,
     )
 
-    await allowNext(email)
     const capacityTab = await page.context().newPage()
     await openMemberChat(capacityTab)
     const staleTab = await page.context().newPage()
@@ -595,7 +591,9 @@ test('B8: 여러 탭·독립 context에서 rate gate, 실행 1/대기 3/retry 1,
     const later = await submit(capacityTab, laterQuestion)
     expect(later.job.state).toBe('queued')
 
-    await allowNext(email)
+    const last = await submit(capacityTab, lastQuestion)
+    expect(last.job.state).toBe('queued')
+
     const beforeFull = await memberState(email)
     const overLimit = await submitAndInspect(staleTab, queueFullQuestion)
     expect(overLimit.status).toBe(409)
@@ -615,25 +613,26 @@ test('B8: 여러 탭·독립 context에서 rate gate, 실행 1/대기 3/retry 1,
     const fullQueue = await memberState(email)
     expect(fullQueue.limits.queue).toMatchObject({
       running: 1,
-      questions_waiting: 3,
-      questions_max: 3,
+      questions_waiting: 5,
+      questions_max: 5,
       retries_waiting: 1,
       retries_max: 1,
     })
-    expect(fullQueue.question_count).toBe(5)
-    expect(fullQueue.reservation_count).toBe(6)
+    expect(fullQueue.question_count).toBe(7)
+    expect(fullQueue.reservation_count).toBe(8)
 
-    const savedRaceConversation = firstWait.job.conversation_id
+    const firstWait = accepted[0]!
+    const savedRaceConversation = firstWait.envelope.job.conversation_id
     for (const tab of [page, sameContextTab, otherDevice]) {
       if (tab !== page) {
         await tab.reload()
         await openMemberChat(tab)
       }
-      await selectConversation(tab, token, savedRaceConversation, accepted.question)
-      await expect(tab.getByText(/새 질문 대기 3\/3/)).toBeVisible()
+      await selectConversation(tab, token, savedRaceConversation, firstWait.question)
+      await expect(tab.getByText(/새 질문 대기 5\/5/)).toBeVisible()
       await expect(tab.getByText(/재시도 대기 1\/1/)).toBeVisible()
       await expect(tab.getByText(/실행 중 1/)).toBeVisible()
-      await expect(jobCard(tab, accepted.question, firstWait.job.id)).toContainText('대기 중')
+      await expect(jobCard(tab, firstWait.question, firstWait.envelope.job.id)).toContainText('대기 중')
     }
 
     otherMemberContext = await browser.newContext()
@@ -648,12 +647,12 @@ test('B8: 여러 탭·독립 context에서 rate gate, 실행 1/대기 3/retry 1,
     await expect(otherMemberPage.getByText(failedQuestion)).toHaveCount(0)
 
     releaseGate(runningQuestion, 'attempt_1')
-    await waitForGate(accepted.question, 'attempt_1')
-    await waitForState(accepted.question, 'running')
-    releaseGate(accepted.question, 'attempt_1')
-    await waitForGate(laterQuestion, 'attempt_1')
-    await waitForState(laterQuestion, 'running')
-    releaseGate(laterQuestion, 'attempt_1')
+    const fifo = [...accepted.map(({ question }) => question), laterQuestion, lastQuestion]
+    for (const question of fifo) {
+      await waitForGate(question, 'attempt_1')
+      await waitForState(question, 'running')
+      releaseGate(question, 'attempt_1')
+    }
     await waitForGate(failedQuestion, 'attempt_2')
     await waitForState(failedQuestion, 'running')
     expect((await databaseState(followerQuestion)).job_state).toBe('paused')
@@ -663,29 +662,26 @@ test('B8: 여러 탭·독립 context에서 rate gate, 실행 1/대기 3/retry 1,
     releaseGate(followerQuestion, 'attempt_1')
 
     await waitForAnswer(runningQuestion, 'completed', 'settled')
-    await waitForAnswer(accepted.question, 'completed', 'settled')
-    await waitForAnswer(laterQuestion, 'completed', 'settled')
+    for (const question of fifo) await waitForAnswer(question, 'completed', 'settled')
     await waitForAnswer(failedQuestion, 'completed', 'settled')
     await waitForAnswer(followerQuestion, 'completed', 'settled')
     await saveEvidence(email, failedQuestion, failed.job.id)
     await saveEvidence(email, runningQuestion, running.job.id)
-    await saveEvidence(email, accepted.question, firstWait.job.id)
+    for (const { question, envelope } of accepted) await saveEvidence(email, question, envelope.job.id)
     await saveEvidence(email, followerQuestion, follower.job.id)
     await saveEvidence(email, laterQuestion, later.job.id)
+    await saveEvidence(email, lastQuestion, last.job.id)
     await saveEvidence(email, failedQuestion, retry.job.id)
     await saveEvidence(otherMemberEmail, otherMemberQuestion, isolated.job.id)
 
     const starts = (await providerStarts())
       .filter((event) => event.event === 'started')
-      .filter((event) =>
-        [failedQuestion, runningQuestion, accepted.question, laterQuestion, followerQuestion].includes(event.question),
-      )
+      .filter((event) => [failedQuestion, runningQuestion, ...fifo, followerQuestion].includes(event.question))
       .map(({ question, attempt }) => [question, attempt])
     expect(starts).toEqual([
       [failedQuestion, 1],
       [runningQuestion, 1],
-      [accepted.question, 1],
-      [laterQuestion, 1],
+      ...fifo.map((question) => [question, 1]),
       [failedQuestion, 2],
       [followerQuestion, 1],
     ])

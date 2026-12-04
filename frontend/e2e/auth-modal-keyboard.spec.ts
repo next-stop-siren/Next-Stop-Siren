@@ -207,3 +207,81 @@ test.describe('로그인 모달 키보드 동작', () => {
     await expect(dialog.getByRole('button', { name: '확인 메일 보내기' })).toBeVisible()
   })
 })
+
+test('모바일에서 재전송과 이메일 변경을 키보드로 구분하고 주소 입력으로 돌아간다', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 })
+  const emails: string[] = []
+  let registration: unknown
+  await page.route('**/api/auth/register', (route) => {
+    registration = route.request().postDataJSON()
+    return route.fulfill({
+      status: 201,
+      json: {
+        user: { id: 'synthetic', email: 'corrected@example.test', created_at: '2026-01-01T00:00:00Z' },
+        access_token: 'synthetic',
+        token_type: 'Bearer',
+        expires_in: 900,
+        csrf_token: 'synthetic',
+      },
+    })
+  })
+  await page.route('**/api/auth/register/email', (route) => {
+    emails.push(route.request().postDataJSON().email)
+    return route.fulfill({ status: 202, json: { message: '가입 가능한 주소라면 메일을 보냈습니다.' } })
+  })
+  await page.route('**/api/auth/csrf', (route) => route.fulfill({ status: 401, json: {} }))
+  await page.goto('/')
+  await page.getByRole('button', { name: '로그인', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: '회원가입' }).click()
+
+  const email = dialog.getByLabel('이메일', { exact: true })
+  await email.fill('first@example.test')
+  await dialog.getByRole('button', { name: '확인 메일 보내기' }).press('Enter')
+  await expect(email).toHaveAttribute('readonly', '')
+
+  const change = dialog.getByRole('button', { name: '이메일 변경' })
+  const resend = dialog.getByRole('button', { name: '확인 메일 다시 보내기' })
+  const submit = dialog.getByRole('button', { name: '확인하고 가입' })
+  await expect(change).toHaveAttribute('type', 'button')
+  await expect(resend).toHaveAttribute('type', 'button')
+  await expect(submit).toHaveAttribute('type', 'submit')
+  await expect(resend).not.toHaveCSS(
+    'background-color',
+    await submit.evaluate((node) => getComputedStyle(node).backgroundColor),
+  )
+  expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
+
+  await dialog.getByLabel('비밀번호').focus()
+  await page.keyboard.press('Tab')
+  await expect(change).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(resend).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(dialog.getByRole('status')).toContainText('다시 보내기를 요청했습니다.')
+  await expect(resend).toBeFocused()
+  expect(emails).toEqual(['first@example.test', 'first@example.test'])
+
+  await page.keyboard.press('Tab')
+  await expect(submit).toBeFocused()
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Shift+Tab')
+  await expect(change).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(email).toBeEditable()
+  await expect(email).toBeFocused()
+  await expect(dialog.getByLabel('이메일 확인 코드')).toHaveCount(0)
+  await email.fill('corrected@example.test')
+  await dialog.getByRole('button', { name: '확인 메일 보내기' }).press('Enter')
+  await expect(email).toHaveAttribute('readonly', '')
+  expect(emails).toEqual(['first@example.test', 'first@example.test', 'corrected@example.test'])
+  await dialog.getByLabel('이메일 확인 코드').fill('synthetic-proof')
+  await dialog.getByLabel('비밀번호').fill('fixture-password-123')
+  await dialog.getByRole('button', { name: '확인하고 가입' }).press('Enter')
+  await expect(dialog).toHaveCount(0)
+  expect(registration).toEqual({
+    email: 'corrected@example.test',
+    password: 'fixture-password-123',
+    verification_token: 'synthetic-proof',
+  })
+})

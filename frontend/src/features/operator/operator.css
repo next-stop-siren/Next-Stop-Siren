@@ -1,20 +1,150 @@
-.operator-page { max-width: 960px; margin: 0 auto; padding: 2rem 1.25rem 4rem; color: #18293c; }
-.operator-page header { margin-bottom: 1.5rem; }
-.operator-page h1 { font-size: 2rem; }
-.operator-page h2 { font-size: 1.3rem; }
-.operator-page section { margin-top: 1.5rem; padding: 1.25rem; border: 1px solid #bbc9d8; border-radius: 12px; background: #fff; }
-.operator-page p { line-height: 1.6; }
-.operator-page button { padding: .6rem 1rem; cursor: pointer; border: 1px solid #587089; border-radius: 6px; background: #f0f5fb; color: #18293c; }
-.operator-page button:disabled { cursor: wait; opacity: .7; }
-.operator-page [role=alert] { color: #9b2020; }
-.operator-page dl > div { display: flex; flex-wrap: wrap; gap: .5rem 1rem; padding: .5rem 0; border-bottom: 1px solid #e6ebf1; }
-.operator-page dt { min-width: 10rem; font-weight: 600; }
-.operator-page dd { margin: 0; overflow-wrap: anywhere; }
-.operator-cards { display: flex; flex-wrap: wrap; gap: 1rem; }
-.operator-cards p { flex: 1; min-width: 180px; background: #f0f5fb; padding: 1rem; border-radius: 8px; }
-.operator-cards strong { display: block; font-size: 1.3rem; }
-.operator-page table { width: 100%; border-collapse: collapse; }
-.operator-page th, .operator-page td { text-align: left; padding: .65rem .25rem; border-bottom: 1px solid #d9e1eb; }
-.operator-page caption { text-align: left; margin-bottom: .5rem; }
-@media (max-width: 500px) { .operator-page { padding: 1rem .75rem 2rem; } .operator-page section { padding: .8rem; } }
-.operator-page th:last-child, .operator-page td:last-child { white-space: nowrap; }
+.operator-page {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 2rem 1.25rem 4rem;
+  color: #18293c;
+}
+
+.operator-page header,
+.operator-toolbar {
+  margin-bottom: 1.5rem;
+}
+
+.operator-page h1 {
+  font-size: 2rem;
+}
+
+.operator-page h2 {
+  margin-top: 0;
+  font-size: 1.3rem;
+}
+
+.operator-page section {
+  margin-top: 1rem;
+  padding: 1.25rem;
+  border: 1px solid #bbc9d8;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.operator-page p {
+  line-height: 1.6;
+}
+
+.operator-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  padding: 0.75rem 1rem;
+  border-radius: 8px;
+  background: #f0f5fb;
+}
+
+.operator-toolbar p {
+  margin: 0;
+}
+
+.operator-toolbar time {
+  font-weight: 600;
+}
+
+.operator-toolbar button {
+  min-height: 44px;
+  margin-inline-start: auto;
+  padding: 0.6rem 1rem;
+  border: 1px solid #587089;
+  border-radius: 6px;
+  background: #fff;
+  color: #18293c;
+}
+
+.operator-toolbar button[aria-disabled='true'] {
+  cursor: wait;
+  opacity: 0.7;
+}
+
+.operator-page [role='alert'] {
+  color: #9b2020;
+}
+
+.operator-page dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 10rem) minmax(0, 1fr);
+  gap: 0.5rem 1rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid #e6ebf1;
+}
+
+.operator-page dt {
+  font-weight: 600;
+}
+
+.operator-page dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.operator-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));
+  gap: 0.75rem;
+}
+
+.operator-cards p {
+  margin: 0;
+  padding: 1rem;
+  border-radius: 8px;
+  background: #f0f5fb;
+}
+
+.operator-cards strong {
+  display: block;
+  font-size: 1.3rem;
+}
+
+.operator-page table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.operator-page th,
+.operator-page td {
+  padding: 0.65rem 0.25rem;
+  border-bottom: 1px solid #d9e1eb;
+  text-align: left;
+}
+
+.operator-page caption {
+  margin-bottom: 0.5rem;
+  text-align: left;
+}
+
+.operator-page th:last-child,
+.operator-page td:last-child {
+  white-space: nowrap;
+}
+
+@media (max-width: 500px) {
+  .operator-page {
+    padding: 1rem 0.75rem 2rem;
+  }
+
+  .operator-page section,
+  .operator-toolbar {
+    padding: 0.8rem;
+  }
+
+  .operator-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .operator-toolbar button {
+    margin-inline-start: 0;
+  }
+
+  .operator-page dl > div {
+    grid-template-columns: minmax(0, 6rem) minmax(0, 1fr);
+  }
+}

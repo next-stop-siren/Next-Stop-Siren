@@ -145,7 +145,7 @@ ADMISSION_RESPONSES: dict[int | str, dict[str, object]] = {
     202: {"model": Accepted, "description": "Admitted, or the key was already admitted and its job has not ended."},
     404: {"model": ErrorBody},
     409: {"model": ErrorBody},
-    429: {"model": ErrorBody, "description": "`quota_exceeded` or `attempt_too_soon`, with `Retry-After`."},
+    429: {"model": ErrorBody, "description": "`quota_exceeded`, with `Retry-After`."},
 }
 
 
@@ -178,7 +178,14 @@ def send_question(
     return result
 
 
-@router.post("/{conversation_id}/messages/{message_id}/retry", status_code=202, responses=ADMISSION_RESPONSES)
+@router.post(
+    "/{conversation_id}/messages/{message_id}/retry",
+    status_code=202,
+    responses={
+        **ADMISSION_RESPONSES,
+        429: {"model": ErrorBody, "description": "`quota_exceeded` or `attempt_too_soon`, with `Retry-After`."},
+    },
+)
 def retry_answer(
     conversation_id: Annotated[DecimalId, Path()],
     message_id: Annotated[DecimalId, Path()],

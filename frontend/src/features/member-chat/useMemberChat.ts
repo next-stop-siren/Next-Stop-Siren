@@ -439,7 +439,7 @@ export function useMemberChat(options: MemberChatOptions = {}): MemberChat {
 
   const pending = conversationId ? pendingRequestsRef.current.get(conversationId) : undefined
   const resending = !!pending && pending.content === question
-  const blockReason = resending ? null : questionBlockReason(events.limits, nowMs)
+  const blockReason = resending ? null : questionBlockReason(events.limits)
 
   // 남은 초나 만료까지의 시간을 보여 주는 동안에만 1초마다 다시 그린다. 화면을 떠나면 타이머를 지운다.
   const needsClock =
@@ -503,6 +503,17 @@ export function useMemberChat(options: MemberChatOptions = {}): MemberChat {
           { content: request.content, request_key: request.requestKey },
           call.signal,
         )
+      } catch (err) {
+        // The server checks the key before admission limits, so these refusals confirm it did not admit this draft.
+        if (
+          alive() &&
+          err instanceof ChatApiError &&
+          (err.code === 'queue_full' || err.code === 'quota_exceeded' || err.code === 'request_key_conflict')
+        ) {
+          pendingRequestsRef.current.delete(request.conversationId)
+          setPendingVersion((count) => count + 1)
+        }
+        throw err
       } finally {
         call.done()
       }
@@ -528,7 +539,6 @@ export function useMemberChat(options: MemberChatOptions = {}): MemberChat {
       }
     } catch (err) {
       if (!alive()) return
-      // 실패 시 보관한 키를 유지해 다음 시도에서 재사용한다.
       setError(
         err instanceof ChatApiError && err.outcomeUnknown
           ? `${err.message} 질문이 접수됐는지 확인하지 못했습니다. 그대로 다시 보내면 같은 질문으로 확인하며 중복으로 접수되지 않습니다.`

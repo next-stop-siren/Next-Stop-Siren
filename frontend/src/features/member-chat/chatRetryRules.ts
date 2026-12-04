@@ -50,21 +50,17 @@ function tooSoonReason(limits: ChatLimits, nowMs: number): string | null {
 }
 
 /**
- * 새 질문을 보낼 수 없으면 그 이유를, 아니면 null을 돌려준다.
- * 재시도 대기(`retries_waiting`)가 가득 차도 새 질문은 막지 않는다. 재시도 버튼만 막는 조건이기 때문이다.
- * 응답을 잃은 질문을 같은 키로 다시 확인하는 일은 한도와 무관하므로, 호출한 쪽이 그때는 이 값을 쓰지 않는다.
- *
- * @param nowMs 지금 시각(ms). 서버 시각에 맞춘 값을 넘긴다.
+ * 새 질문은 회원 한도와 새 질문 대기 자리만 확인한다.
+ * 같은 키로 접수 결과를 확인하는 경우에는 이 값을 사용하지 않는다.
  */
-export function questionBlockReason(limits: ChatLimits | null, nowMs: number): string | null {
+export function questionBlockReason(limits: ChatLimits | null): string | null {
   if (!limits) return null
 
   return (
     exhaustedReason(limits) ??
     (limits.queue.questions_waiting >= limits.queue.questions_max
       ? `대기 중인 질문이 ${limits.queue.questions_max}개입니다. 답변 뒤에 보내 주세요.`
-      : null) ??
-    tooSoonReason(limits, nowMs)
+      : null)
   )
 }
 
