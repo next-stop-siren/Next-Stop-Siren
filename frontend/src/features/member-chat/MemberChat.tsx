@@ -204,8 +204,12 @@ function MemberChat({ chat }: MemberChatProps) {
             id="chat-question"
             value={chat.question}
             onChange={(event) => chat.setQuestion(event.target.value)}
-            onCompositionStart={() => { composingRef.current = true }}
-            onCompositionEnd={() => { composingRef.current = false }}
+            onCompositionStart={() => {
+              composingRef.current = true
+            }}
+            onCompositionEnd={() => {
+              composingRef.current = false
+            }}
             onKeyDown={(event) => {
               if (
                 event.key !== 'Enter' ||
@@ -215,7 +219,8 @@ function MemberChat({ chat }: MemberChatProps) {
                 // Some browsers clear isComposing on the Enter key that commits the composition.
                 event.keyCode === 229 ||
                 !window.matchMedia(DESKTOP_COMPOSER).matches
-              ) return
+              )
+                return
 
               event.preventDefault()
               if (!event.repeat && chat.canSubmit && !chat.sending) {
