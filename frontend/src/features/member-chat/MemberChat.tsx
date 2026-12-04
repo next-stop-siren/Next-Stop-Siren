@@ -88,6 +88,7 @@ const COMPOSER_NOTICE = '대화가 길어지면 이전 내용 일부가 답변�
 
 /** 맨 아래에서 이 거리 안에 있으면 사용자가 최신 내용을 보고 있다고 본다. */
 const FOLLOW_THRESHOLD_PX = 80
+const DESKTOP_COMPOSER = '(hover: hover) and (pointer: fine)'
 
 /** 본문 스크롤 영역(`main`)을 끝까지 내린다. 입력창이 아래에 붙어 있어 끝부분을 화면 맨 아래에 맞추면 가려진다. */
 function scrollToEnd(scroller: HTMLElement | null | undefined) {
@@ -107,6 +108,7 @@ function MemberChat({ chat }: MemberChatProps) {
   const bottomRef = useRef<HTMLDivElement>(null)
   // 사용자가 맨 아래 근처에서 최신 내용을 보고 있는지. 위로 올려 읽는 중이면 새 내용이 와도 끌어내리지 않는다.
   const followRef = useRef(true)
+  const composingRef = useRef(false)
 
   useEffect(() => {
     const scroller = bottomRef.current?.closest('main')
@@ -202,6 +204,24 @@ function MemberChat({ chat }: MemberChatProps) {
             id="chat-question"
             value={chat.question}
             onChange={(event) => chat.setQuestion(event.target.value)}
+            onCompositionStart={() => { composingRef.current = true }}
+            onCompositionEnd={() => { composingRef.current = false }}
+            onKeyDown={(event) => {
+              if (
+                event.key !== 'Enter' ||
+                event.shiftKey ||
+                composingRef.current ||
+                event.nativeEvent.isComposing ||
+                // Some browsers clear isComposing on the Enter key that commits the composition.
+                event.keyCode === 229 ||
+                !window.matchMedia(DESKTOP_COMPOSER).matches
+              ) return
+
+              event.preventDefault()
+              if (!event.repeat && chat.canSubmit && !chat.sending) {
+                event.currentTarget.form?.requestSubmit()
+              }
+            }}
             placeholder={COMPOSER_NOTICE}
             rows={3}
             aria-describedby="chat-question-count"

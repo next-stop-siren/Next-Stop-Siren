@@ -12,7 +12,7 @@ from contextlib import contextmanager
 import pytest
 
 from app.integrations.provider import ContextMessage, ProviderFailed, ProviderTimeout
-from app.services import chat_queue, chat_runner
+from app.services import chat_context, chat_queue, chat_runner
 from app.services.chat_queue import Changes, Claimed, Outcome
 
 CONTEXT = [ContextMessage("user", "질문")]
@@ -179,3 +179,33 @@ def test_nothing_runs_when_the_execution_right_is_taken(monkeypatch):
     monkeypatch.setattr(chat_queue, "claim_next", lambda session, ledger, user_id: (None, Changes()))
     assert chat_runner.run_next(Sessions(), provider, object(), 101) is False
     assert provider.calls == 0
+
+
+@pytest.mark.parametrize(
+    ("over_budget", "kept"),
+    [(0, True), (1, False)],
+    ids=["exact-input-budget", "oversized-history"],
+)
+def test_model_input_keeps_instruction_and_traffic_followup(over_budget, kept):
+    question = "그러면 어떤 경우에 감속하나요?"
+    history_question = "횡단보도 통행 기준은?"
+    budget = chat_context.CONTEXT_CHAR_BUDGET
+    instruction = chat_context.TRAFFIC_INSTRUCTION
+    history_answer = "가" * (budget - len(instruction.content) - len(history_question) - len(question) + over_budget)
+    history = [chat_context.ContextPair(history_question, history_answer)]
+    built = chat_context.build_context(history, question)
+    requests = []
+
+    class CapturingProvider(Provider):
+        def stream(self, messages, *, timeout_seconds):
+            requests.append(list(messages))
+            yield "모의 답변"
+
+    assert chat_runner.generate(CapturingProvider(), built.messages) == Outcome("completed", text="모의 답변")
+    expected = [instruction]
+    if kept:
+        expected.extend([ContextMessage("user", history_question), ContextMessage("assistant", history_answer)])
+    expected.append(ContextMessage("user", question))
+    assert requests == [expected]
+    length = sum(len(message.content) for message in requests[0])
+    assert length == built.characters == (budget if kept else len(instruction.content) + len(question))
