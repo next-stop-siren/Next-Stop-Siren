@@ -25,6 +25,7 @@ from app.models.quota import ChatQuota, QuotaReservation
 from app.models.user import User
 from app.repositories import chat_jobs as job_repository
 from app.services import chat, chat_queue, chat_views, quota
+from app.services.chat_context import TRAFFIC_INSTRUCTION
 from app.services.chat_queue import PROVIDER_FAILED, Outcome
 from conversation_api_helpers import call, error_of, sign_in
 
@@ -164,6 +165,9 @@ def test_admission_reserves_both_periods_and_the_same_key_never_reserves_again_e
     assert reservation(session, job_id).state == "settled"
 
 
+SYSTEM_INSTRUCTION = ("system", TRAFFIC_INSTRUCTION.content)
+
+
 def test_the_context_is_read_when_the_job_starts_from_completed_pairs_only(session, seeded):
     ask(session, seeded, seeded.a, "a1")
     ask(session, seeded, seeded.a, "a2")
@@ -171,27 +175,29 @@ def test_the_context_is_read_when_the_job_starts_from_completed_pairs_only(sessi
     # a2 was admitted before a1 had an answer; a1 completes before a2 starts.
     run(session, seeded.user_a, Outcome("completed", text="답 a1"))
     a2 = run(session, seeded.user_a, PROVIDER_FAILED)
-    assert [(item.role, item.content) for item in a2.context] == [
+    assert context_of(a2) == [
+        SYSTEM_INSTRUCTION,
         ("user", "질문 a1"),
         ("assistant", "답 a1"),
         ("user", "질문 a2"),
     ]
     b1 = run(session, seeded.user_a, Outcome("completed", text="답 b1"))
-    assert [(item.role, item.content) for item in b1.context] == [("user", "질문 b1")]
+    assert context_of(b1) == [SYSTEM_INSTRUCTION, ("user", "질문 b1")]
 
     # After a2 failed and was skipped, the failed pair stays out of a3's context.
     a2_question = session.get(ChatJob, a2.job_id).question_message_id
     assert call("POST", f"/api/conversations/{seeded.a}/messages/{a2_question}/skip", json={}).status_code == 200
     ask(session, seeded, seeded.a, "a3")
     a3 = run(session, seeded.user_a, Outcome("completed", text="답 a3"))
-    assert [(item.role, item.content) for item in a3.context] == [
+    assert context_of(a3) == [
+        SYSTEM_INSTRUCTION,
         ("user", "질문 a1"),
         ("assistant", "답 a1"),
         ("user", "질문 a3"),
     ]
 
 
-def pairs_of(claimed):
+def context_of(claimed):
     return [(item.role, item.content) for item in claimed.context]
 
 
@@ -226,9 +232,10 @@ def test_the_context_is_in_pair_order_when_questions_are_stored_before_their_ans
     session.commit()
     run(session, seeded.user_a, Outcome("completed", text="답 a1"))
     a2 = run(session, seeded.user_a, Outcome("completed", text="답 a2"))
-    assert pairs_of(a2) == [("user", "질문 a1"), ("assistant", "답 a1"), ("user", "질문 a2")]
+    assert context_of(a2) == [SYSTEM_INSTRUCTION, ("user", "질문 a1"), ("assistant", "답 a1"), ("user", "질문 a2")]
     a3 = run(session, seeded.user_a, Outcome("completed", text="답 a3"))
-    assert pairs_of(a3) == [
+    assert context_of(a3) == [
+        SYSTEM_INSTRUCTION,
         ("user", "질문 a1"),
         ("assistant", "답 a1"),
         ("user", "질문 a2"),
@@ -250,12 +257,18 @@ def test_a_completed_retry_is_the_pair_answer_and_the_failed_attempt_stays_in_th
     assert retry(session, seeded, seeded.a, question_id, "r1").status_code == 202
     retried = run(session, seeded.user_a, Outcome("completed", text="답 a1 재시도"))
     # The question's own failed attempt is not context, and the question is not added twice.
-    assert pairs_of(retried) == [("user", "질문 a1")]
+    assert context_of(retried) == [SYSTEM_INSTRUCTION, ("user", "질문 a1")]
     a2 = run(session, seeded.user_a, Outcome("completed", text="답 a2"))
-    assert pairs_of(a2) == [("user", "질문 a1"), ("assistant", "답 a1 재시도"), ("user", "질문 a2")]
+    assert context_of(a2) == [
+        SYSTEM_INSTRUCTION,
+        ("user", "질문 a1"),
+        ("assistant", "답 a1 재시도"),
+        ("user", "질문 a2"),
+    ]
     a3 = run(session, seeded.user_a, PROVIDER_FAILED)
     # Stored as Q1·Q2·Q3·A1(failed)·A1(retry)·A2; ID order would put Q2 before the retry answer.
-    assert pairs_of(a3) == [
+    assert context_of(a3) == [
+        SYSTEM_INSTRUCTION,
         ("user", "질문 a1"),
         ("assistant", "답 a1 재시도"),
         ("user", "질문 a2"),
@@ -267,7 +280,8 @@ def test_a_completed_retry_is_the_pair_answer_and_the_failed_attempt_stays_in_th
     assert call("POST", f"/api/conversations/{seeded.a}/messages/{a3_question}/skip", json={}).status_code == 200
     ask(session, seeded, seeded.a, "a4")
     a4 = run(session, seeded.user_a, Outcome("completed", text="답 a4"))
-    assert pairs_of(a4) == [
+    assert context_of(a4) == [
+        SYSTEM_INSTRUCTION,
         ("user", "질문 a1"),
         ("assistant", "답 a1 재시도"),
         ("user", "질문 a2"),

@@ -238,6 +238,7 @@ def test_jobs_run_first_in_first_out_and_a_failure_pauses_only_its_conversation(
     assert resumed.job_id == paused.id
     # The context is read at execution: the retried pair before the paused question.
     assert resumed.context == [
+        chat_context.TRAFFIC_INSTRUCTION,
         ContextMessage("user", "질문 a1"),
         ContextMessage("assistant", "재시도 답변"),
         ContextMessage("user", "질문 a2"),
@@ -261,6 +262,7 @@ def test_the_context_is_in_pair_order_and_leaves_out_the_oldest_pairs_over_the_b
     run(session, ledger, user_id, Outcome("completed", text="답 q2"), at(51))
     third = run(session, ledger, user_id, Outcome("completed", text="답 q3"), at(52))
     assert third.context == [
+        chat_context.TRAFFIC_INSTRUCTION,
         ContextMessage("user", "질문 q1"),
         ContextMessage("assistant", "답 q1"),
         ContextMessage("user", "질문 q2"),
@@ -268,9 +270,10 @@ def test_the_context_is_in_pair_order_and_leaves_out_the_oldest_pairs_over_the_b
         ContextMessage("user", "질문 q3"),
     ]
     # Each pair here is 9 characters and the question 5: room for the two newest pairs only.
-    monkeypatch.setattr(chat_context, "CONTEXT_CHAR_BUDGET", 23)
+    monkeypatch.setattr(chat_context, "CONTEXT_CHAR_BUDGET", len(chat_context.TRAFFIC_INSTRUCTION.content) + 23)
     fourth = run(session, ledger, user_id, ANSWERED, at(53))
     assert fourth.context == [
+        chat_context.TRAFFIC_INSTRUCTION,
         ContextMessage("user", "질문 q2"),
         ContextMessage("assistant", "답 q2"),
         ContextMessage("user", "질문 q3"),
