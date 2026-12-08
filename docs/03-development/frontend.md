@@ -67,6 +67,8 @@ PR 전에는 저장소에 마련된 Biome 포맷·린트, TypeScript 검사와 �
 
 장애·복구 이력은 모니터가 내보낸 최근 관측 최대 100건이다. 이력 누락, 빈 관측 범위, 오래된 자료와 조회 실패를 각각 표시한다. 활성화·해제, 제한된 host producer와 읽기 전용 파일 경로는 [배포 문서](../../deploy/README.md#운영자-대시보드와-제한된-모니터-내보내기-ops-067)를 따른다.
 
+운영 지표에는 현재 대기·실행 수와 최장 대기 시간, 5분별 채팅 추이, 5분별 CPU·메모리·디스크 추이가 포함된다. 최근 호스트 구간의 수집 공백·개별 측정 실패·지연을 화면에 표시한다. 요청 상세 이력은 KST 날짜 범위와 상태·실패 유형을 적용한 뒤 한 페이지 최대 20건씩 이동한다. [운영자 API 계약](../04-reference/api.md#운영자-실행-및-호스트-지표-b71-ops-074)을 따른다.
+
 ## 공유 채팅 타입
 
 `features/member-chat/chatContracts.ts`가 실제 대기열·API adapter·상태 라벨·목업이 함께 쓰는 `ChatJobState`, `MemberChatMessage`, `MemberChatConversation`을 정의한다. 실제 기능은 공유 타입을 목업에서 import하지 않는다. `memberChatMock.ts`는 기존 preview 소비자의 import 호환성만 재수출하며 전이·합성 상태는 목업 전용으로 유지한다. 대기열 wire 형식은 기존 `chatQueueTypes.ts`와 `memberChatApiTypes.ts`가 담당한다.

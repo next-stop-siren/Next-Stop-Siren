@@ -1,0 +1,20 @@
+[Unit]
+Description=Export bounded host resource measurements for the operator dashboard
+
+[Service]
+Type=oneshot
+User=root
+Group=10001
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/nss-export-operator-host-metrics.py --state /var/lib/nss-operator-host-metrics/state.json --output /var/lib/nss-operator/host-metrics.json --mount /
+TimeoutStartSec=15
+StateDirectory=nss-operator-host-metrics
+StateDirectoryMode=0700
+UMask=0027
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateNetwork=true
+ReadWritePaths=/var/lib/nss-operator
+InaccessiblePaths=-/etc/next-stop-siren -/var/lib/nss-ready-alert76 -/var/run/docker.sock
+RestrictAddressFamilies=AF_UNIX

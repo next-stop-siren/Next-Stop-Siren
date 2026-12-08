@@ -387,3 +387,29 @@ root exporter만 고정 monitor unit journal을 읽는다. 서비스는 네트�
 제한된 backend runtime env에는 `OPS_STATUS_FILE=/run/nss-operator/status.json`을 넣는다. Compose 치환용 배포 env에는 `OPS_STATUS_DIRECTORY=/var/lib/nss-operator`를 넣고, 기존 검토된 명령에 `-f deploy/compose.yaml -f deploy/compose.operator.yaml`을 추가한다. base Compose만으로는 마운트하지 않는다. override는 존재하는 디렉터리를 read-only로 bind하며 자동 host path 생성은 금지한다. GID 10001 매핑과 호스트 directory/file 권한을 먼저 확인한다. 앱은 최대 128 KiB의 일반 파일만 읽고 symlink·다른 소유자·group/world 쓰기 가능·예상 밖 필드를 거부한다. 앱 컨테이너에 `/var/log/journal`, `/run/log/journal`, `/var/lib/nss-ready-alert76`, `/etc/next-stop-siren`, Docker socket을 절대 마운트하지 않는다.
 
 중단은 timer를 disable/stop하고 override/env를 제거한 검토된 backend 재생성으로 수행한다. 운영자 ID 해제와 producer 중단은 별개다. 기존 export 파일을 보존할지 제거할지는 운영 보존 정책으로 결정하며 이 변경은 자동 삭제하지 않는다. 이 기능에는 새 유료 서비스·외부 로그 stack·알림 webhook이 없다.
+
+
+## 운영자 실행 및 호스트 지표 (B71-OPS-074)
+
+운영자 화면은 현재 채팅 대기·실행, 지난 1시간의 5분별 접수·종료 결과, 기간·실패 유형으로 필터링할 수 있는 상세 요청 이력과 호스트 자원 관측을 표시한다. 권한과 집계·시각의 정의는 [API 계약](../docs/04-reference/api.md#운영자-실행-및-호스트-지표-b71-ops-074)을 따른다.
+
+기존 DB는 새 백엔드 시작 전에 [명시적 스키마 점검·이행 절차](../docs/04-reference/database.md#운영자-실행-지표-스키마-b71-ops-074)를 따른다.
+
+### 선택적 호스트 수집기
+
+기존 3분 `nss-operator-export.timer`는 readiness 저널을 계속 `status.json`에 저장한다. 별도 `nss-operator-host-metrics.timer`는 매시 00·05·10·…·55분에 Linux 호스트 측정값을 수집하고, 기존 읽기 전용 디렉터리에 `host-metrics.json`을 원자적으로 교체한다. 실행은 아래 설치 예시와 독립된 승인 범위다.
+
+```sh
+sudo install -d -o root -g 10001 -m 0750 /var/lib/nss-operator
+sudo install -o root -g root -m 0755 deploy/export-operator-host-metrics.py /usr/local/libexec/nss-export-operator-host-metrics.py
+sudo install -o root -g root -m 0644 deploy/systemd/nss-operator-host-metrics.service deploy/systemd/nss-operator-host-metrics.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now nss-operator-host-metrics.timer
+```
+
+백엔드 runtime env의 `OPS_HOST_METRICS_FILE=/run/nss-operator/host-metrics.json`과 기존 `deploy/compose.operator.yaml`·`OPS_STATUS_DIRECTORY`를 사용한다. 수집기의 개인 상태 디렉터리 `/var/lib/nss-operator-host-metrics`는 마운트하지 않는다. 내보내기 파일은 root:10001, 0640이며 호스트 CPU 원시 카운터·부팅 ID는 읽기 전용 피드에 포함하지 않는다. 값에는 회원·질문·응답·로그·토큰이 포함되지 않는다.
+
+- CPU는 인접 수집의 호스트 `/proc/stat` 누적값 차이로 계산한 busy 비율이다. idle과 iowait를 제외하고 실제 평균 구간 초와 백분율을 함께 저장한다. 처음 실행, 재부팅, 카운터 초기화, 수집 간격이 270~330초에서 벗어나거나 5분 틱이 누락되면 평균을 계산하지 않는다.
+- 메모리는 `MemTotal - MemAvailable` 사용량, 디스크는 설정된 파일시스템(기본 `/`)의 전체 블록에서 여유 블록을 뺀 사용량이다. 각 사용량과 전체 용량의 단위는 바이트다. 메모리와 디스크는 각 수집 시점의 값이며 CPU와 독립적으로 수집한다.
+- 같은 5분 구간의 재실행은 이미 확보한 측정값을 유지한다. 피드는 실제 측정 최대 13개를 시간순으로 담으며 최근 범위에서 빠진 구간과 개별 입력 읽기 실패를 구분한다. 저장 실패는 서비스 실패로 기록하고 이전 산출물이 있으면 보존한다. 마지막 수집 시각에서 10분이 지나면 대시보드에서 지연으로 표시한다.
+- 호스트 수집만 중단할 때는 `nss-operator-host-metrics.timer`를 중지한다. 기본 readiness/저널 타이머와는 독립적이다.

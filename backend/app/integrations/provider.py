@@ -15,6 +15,14 @@ class ProviderFailed(Exception):
     """The provider answered that it cannot produce an answer."""
 
 
+class ProviderRateLimited(ProviderFailed):
+    """The provider explicitly returned HTTP 429."""
+
+
+class ProviderStreamInterrupted(ProviderFailed):
+    """The stream ended observably before its protocol completion marker."""
+
+
 class ProviderTimeout(Exception):
     """No answer arrived within the time limit, so the outcome is unknown."""
 

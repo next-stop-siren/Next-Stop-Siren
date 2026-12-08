@@ -23,12 +23,22 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from datetime import datetime, timezone
 from functools import partial
 from typing import Literal
 
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.integrations.provider import AnswerProvider, ContextMessage, ProviderFailed, ProviderTimeout
+from app.integrations.provider import (
+    AnswerProvider,
+    ContextMessage,
+    ProviderFailed,
+    ProviderRateLimited,
+    ProviderStreamInterrupted,
+    ProviderTimeout,
+)
+from app.models.chat_job import FailureCategory
 from app.observability import SafeError
 from app.services import chat_queue
 from app.services.chat import ANSWER_TIME_LIMIT_SECONDS
@@ -73,10 +83,23 @@ def generate(
     deadline = time.monotonic() + time_limit
     arrivals: queue.Queue[tuple[str | _Ended | Exception, float]] = queue.Queue()
     stop = threading.Event()
+    provider_started_at: datetime | None = None
+    first_visible_text_at: datetime | None = None
+
+    def observed(outcome: Outcome, category: FailureCategory | None = None) -> Outcome:
+        # Persist only with the existing token-guarded terminal transaction.
+        return replace(
+            outcome,
+            provider_started_at=provider_started_at,
+            first_visible_text_at=first_visible_text_at,
+            failure_category=category,
+        )
 
     def receive() -> None:
+        nonlocal provider_started_at
         pieces: Iterator[str] | None = None
         try:
+            provider_started_at = datetime.now(timezone.utc)
             pieces = provider.stream(context, timeout_seconds=time_limit)
             for piece in pieces:
                 arrivals.put((piece, time.monotonic()))
@@ -100,22 +123,35 @@ def generate(
             try:
                 item, arrived_at = arrivals.get(timeout=max(0.0, deadline - time.monotonic()))
             except queue.Empty:
-                return OUTCOME_UNKNOWN
+                return observed(OUTCOME_UNKNOWN, "provider_timeout")
             if arrived_at > deadline:
-                return OUTCOME_UNKNOWN
+                return observed(OUTCOME_UNKNOWN, "provider_timeout")
             if isinstance(item, str):
                 parts.append(item)
+                if first_visible_text_at is None and item.strip():
+                    first_visible_text_at = datetime.now(timezone.utc)
                 if on_delta is not None:
                     on_delta(item)
                 continue
             if isinstance(item, _Ended):
                 text = "".join(parts)
-                return Outcome("completed", text=text) if text.strip() else PROVIDER_FAILED
+                if text.strip():
+                    return observed(Outcome("completed", text=text))
+                return observed(PROVIDER_FAILED, "provider_failure")
+            if isinstance(item, ProviderRateLimited):
+                return observed(PROVIDER_FAILED, "provider_http_429")
+            if isinstance(item, ProviderTimeout):
+                return observed(OUTCOME_UNKNOWN, "provider_timeout")
+            if isinstance(item, ProviderStreamInterrupted):
+                return observed(PROVIDER_FAILED, "provider_stream_interrupted")
             if isinstance(item, ProviderFailed):
-                return PROVIDER_FAILED
-            if not isinstance(item, ProviderTimeout):
-                logger.error("Provider raised an unexpected error, job_id=%s, %s", job_id, SafeError.of(item))
-            return OUTCOME_UNKNOWN
+                return observed(
+                    PROVIDER_FAILED, "provider_stream_interrupted" if first_visible_text_at else "provider_failure"
+                )
+            logger.error("Provider raised an unexpected error, job_id=%s, %s", job_id, SafeError.of(item))
+            return observed(
+                OUTCOME_UNKNOWN, "provider_stream_interrupted" if first_visible_text_at else "provider_error"
+            )
     finally:
         stop.set()
 
