@@ -28,7 +28,13 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from app.integrations.provider import ContextMessage, ProviderFailed, ProviderTimeout
+from app.integrations.provider import (
+    ContextMessage,
+    ProviderFailed,
+    ProviderRateLimited,
+    ProviderStreamInterrupted,
+    ProviderTimeout,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -227,7 +233,7 @@ class CodysseyGptProvider:
                 result.status,
                 elapsed_ms,
             )
-            raise ProviderFailed
+            raise ProviderRateLimited if result.status == 429 else ProviderFailed
         try:
             choice = json.loads(result.body)["choices"][0]
             content, finish_reason = choice["message"]["content"], choice.get("finish_reason")
@@ -273,12 +279,16 @@ class CodysseyGptProvider:
                     status.status,
                     call.elapsed_ms(),
                 )
-                raise ProviderFailed
+                raise ProviderRateLimited if status.status == 429 else ProviderFailed
             while True:
-                line = self._next(call)
+                try:
+                    line = self._next(call)
+                except ProviderFailed:
+                    # An HTTP 200 was already received; this is a stream transport failure.
+                    raise ProviderStreamInterrupted from None
                 if isinstance(line, _EndOfBody):
                     self._log_incomplete(call, "no_done", pieces)
-                    raise ProviderFailed
+                    raise ProviderStreamInterrupted
                 assert isinstance(line, bytes)
                 data = _event_data(line)
                 if data is None:

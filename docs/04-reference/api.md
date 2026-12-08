@@ -1,6 +1,6 @@
 # API 계약
 
-**Rev 8 · 2026-12-05 (KST), B71-FIX-072 회원 채팅 대기열** · 기준 main: [`654780f`](https://github.com/next-stop-siren/Next-Stop-Siren/tree/654780f9ea29240173cc8e24dc366f57027d146f) + [#141](https://github.com/next-stop-siren/Next-Stop-Siren/issues/141)의 변경
+**Rev 9 · 2026-12-09 (KST), B71-OPS-074 운영자 실행 지표** · 기준 main: [`9fac7f8`](https://github.com/next-stop-siren/Next-Stop-Siren/tree/9fac7f800fe911c2d0a7123da4a8356883a2f8e4) + [#145](https://github.com/next-stop-siren/Next-Stop-Siren/issues/145)의 변경
 
 변경 근거: [PR #50](https://github.com/next-stop-siren/Next-Stop-Siren/pull/50) · [PR #56](https://github.com/next-stop-siren/Next-Stop-Siren/pull/56) · [PR #57](https://github.com/next-stop-siren/Next-Stop-Siren/pull/57) · [PR #59](https://github.com/next-stop-siren/Next-Stop-Siren/pull/59) · [PR #62](https://github.com/next-stop-siren/Next-Stop-Siren/pull/62) · [PR #78](https://github.com/next-stop-siren/Next-Stop-Siren/pull/78) · [PR #79](https://github.com/next-stop-siren/Next-Stop-Siren/pull/79). [#69](https://github.com/next-stop-siren/Next-Stop-Siren/issues/69)의 서버 구현 `8921f8a`와 검증 `1cbf709`, [#66](https://github.com/next-stop-siren/Next-Stop-Siren/issues/66)의 문맥 쌍 순서 구현 `308fbba`를 반영했다. Rev는 이 문서의 계약·상태·범위 변경을 추적한다. 유지 규칙은 [협업 흐름](../03-development/workflow.md#문서-rev와-변경-이력)을 따른다.
 
@@ -598,6 +598,7 @@ stateDiagram-v2
 | 6 | 2026-11-02 | #72: `/api/ready`가 DB `SELECT 1`에 더해 인증 설정·제품 스키마·대기열 실행기를 확인하도록 상태 확인 절을 추가했다. 200 본문과 `database_unavailable`은 유지하고 503에 `not_ready`·`checks`를 더했다. |
 | 7 | 2026-12-03 | [#136](https://github.com/next-stop-siren/Next-Stop-Siren/issues/136): `users.is_admin` 기본 false·현재 DB 권한 검사·명시적 ID 유지보수와 이메일 guard 결합 이행을 추가했다. 실제 운영 적용·계정 생성은 실행하지 않았다. |
 | 8 | 2026-12-05 | [#141](https://github.com/next-stop-siren/Next-Stop-Siren/issues/141): 새 질문 접수 간격을 없애고 회원당 새 질문 대기를 5개로 늘렸다. 수동 재시도에 직전 접수 후 10초와 별도 대기 1개를 유지했다. |
+| 9 | 2026-12-09 | [#145](https://github.com/next-stop-siren/Next-Stop-Siren/issues/145): 운영자 전용 대기열·요청 추이, 호스트 관측, 안전한 요청 이력 조회를 추가했다. |
 
 ## 운영자 상태 (OPS-067)
 
@@ -606,3 +607,20 @@ stateDiagram-v2
 200 응답 필드는 `checked_at`(Unix 초), `health: "ok"`(프로세스가 응답), `ready`(boolean), `checks`(기존 readiness의 database/auth/schema/worker 고정 상태), `monitor`다. 준비 미완료도 운영자가 볼 수 있도록 이 경로는 200이고 `ready:false`이며, 공개 `/api/ready`의 503 계약은 그대로다. DB 오류 상세·SQL·비밀값·raw journal은 반환하지 않는다.
 
 `monitor`는 `{status, data}`다. status는 `missing | invalid | empty | stale | fresh`이고 읽지 못하거나 없으면 data는 null이다. 유효한 data는 `schema_version:1`, `generated_at`, `observed_at`, `probe_result`, `consecutive_failures`, `active_incident`, `window_started_at`, `events`만 포함한다. 관측이 없으면 관측 필드는 null, events는 빈 배열이다. probe_result는 HTTP 상태 코드 고정 토큰 또는 TIMEOUT/NETWORK_OR_TLS_ERROR다. events는 `{at, kind:"incident"|"recovery"}`의 시각 오름차순 최대 100건이다. 내보내기 기준 최근 7일·최대 2,000행 관측 범위이며 journal 회전/관측 공백으로 완전성을 보장하지 않는다. 10분 지난 export 또는 관측은 stale이며 최신 상태로 해석하지 않는다. 시각은 관측 시각으로 실제 장애 시작/복구·알림 전송 보장이 아니다. producer·접근·보존 설정은 배포 문서를 따른다.
+
+## 운영자 실행 및 호스트 지표 (B71-OPS-074)
+
+
+상태 경로와 동일한 access Bearer 인증, 요청 시점의 `users.is_admin`, 캐시 금지 설정을 적용한다. 미인증 401과 권한 없는 회원의 403 요청은 DB 지표와 파일을 읽기 전에 거부한다. 인가 또는 지표 DB를 조회할 수 없으면 503으로 응답한다.
+
+### `GET /api/operator/runtime`
+
+- `snapshot`은 대기(`queued`·`paused`, 새 질문과 재시도)의 `pending`, 실행 중 `running`, 가장 이른 대기 접수 이후 경과한 정수 초 `oldest_wait_seconds`를 제공한다. 대기 부재 시 최장 대기는 null이다.
+- `window`는 DB 시각을 기준으로 한 최근 1시간의 `started_at`·`ended_at`(UTC), 5분 구간 12개의 `buckets`, 구간 합계 `counts`다. 각 구간의 시작은 `started_at`이며 빈 구간은 0이다. `submitted`는 접수, `completed`·`failed`·`interrupted`·`canceled`·`expired`는 종료 시각으로 집계한다. 시작 경계를 포함하고 끝 경계를 제외하므로 창 시작 전에 접수한 작업도 창 안에서 끝났다면 결과 집계에 포함된다.
+- `host`는 `{status,data}`다. 설정이나 파일 부재는 `missing`, 읽기·검증 실패는 `invalid`, 마지막 실제 수집이 10분보다 오래되면 `stale`, 나머지 유효한 자료는 `fresh`다. 유효 자료는 `schema_version:1`과 실제 시각순 `samples` 최대 13개다. 관측에는 Unix 초 `sampled_at`, CPU의 `status/percent/interval_seconds`, 메모리·디스크 각각의 `status/used_bytes/total_bytes`를 담는다. 측정하지 못한 값은 null이다. CPU 구간 공백은 `gap`, 입력 측정 실패는 `failed`다. 브라우저는 UTC 기준 5분 슬롯으로 수집 공백을 표시한다. 호스트 관측의 단위와 실행 주기는 [배포 문서](../../deploy/README.md#운영자-실행-및-호스트-지표-b71-ops-074)를 따른다.
+
+### `GET /api/operator/jobs`
+
+접수 시각 `from`(포함)·`to`(제외)는 시간대가 있는 ISO 시각이다. 기본 끝은 DB 현재 시각, 기본 시작은 끝에서 1시간 전이다. `outcome`은 현재 작업 상태, `failure_category`는 허용된 정형 실패 분류다. 사용 가능한 분류는 `provider_failure`, `provider_timeout`, `provider_error`, `provider_http_429`, `provider_stream_interrupted`, `worker_interrupted`, `queue_expired`다. 이력에 분류 근거가 없으면 null이다. 필터를 먼저 적용해 접수 시각과 ID 내림차순으로 최대 20건을 `items`에 반환한다. `next_cursor`는 이어 읽을 접수 범위와 필터를 포함하며 마지막 페이지에서는 null이다. 다른 검색 조건의 커서와 잘못된 날짜 범위는 거부한다.
+
+상세는 문자열 작업 `id`, `kind`, `state`, `accepted_at`, `started_at`, `provider_started_at`, `first_visible_text_at`, `finished_at`, `failure_category`만 반환한다. 첫 텍스트 시각은 제공자 스트림에서 공백이 아닌 텍스트를 서버가 처음 받은 시점이다. 과거 작업이나 호출 전 실패의 관측값은 null로 남을 수 있다. 회원·대화·메시지 식별자, 원문, 제공자 오류 본문과 내부 로그는 반환하지 않는다.

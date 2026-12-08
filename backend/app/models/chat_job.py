@@ -18,6 +18,7 @@ conversations whose latest executed question failed; their new questions wait as
 """
 
 from datetime import datetime
+from typing import Literal, get_args
 from uuid import UUID
 
 from sqlalchemy import (
@@ -43,6 +44,16 @@ ACTIVE_STATES = (*WAITING_STATES, "running")
 RAN_STATES = ("completed", "failed", "interrupted")
 NOT_RUN_STATES = ("canceled", "expired")
 JOB_STATES = (*ACTIVE_STATES, *RAN_STATES, *NOT_RUN_STATES)
+FailureCategory = Literal[
+    "provider_failure",
+    "provider_http_429",
+    "provider_timeout",
+    "provider_error",
+    "provider_stream_interrupted",
+    "worker_interrupted",
+    "queue_expired",
+]
+FAILURE_CATEGORIES = get_args(FailureCategory)
 
 JOB_SHAPE = """
 ((kind = 'question' AND retry_key IS NULL)
@@ -68,6 +79,9 @@ AND (
 
 def _states(states: tuple[str, ...]) -> str:
     return ", ".join(f"'{state}'" for state in states)
+
+
+FAILURE_CATEGORY_CHECK = f"failure_category IN ({_states(FAILURE_CATEGORIES)})"
 
 
 class ChatQueueMember(Base):
@@ -97,6 +111,7 @@ class ChatJob(Base):
         CheckConstraint(f"kind IN ({_states(JOB_KINDS)})", name="chat_jobs_kind_ck"),
         CheckConstraint(f"state IN ({_states(JOB_STATES)})", name="chat_jobs_state_ck"),
         CheckConstraint(JOB_SHAPE, name="chat_jobs_shape_ck"),
+        CheckConstraint(FAILURE_CATEGORY_CHECK, name="chat_jobs_failure_category_ck"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
@@ -122,6 +137,9 @@ class ChatJob(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     deadline_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    provider_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    first_visible_text_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failure_category: Mapped[str | None] = mapped_column(Text)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     skipped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -194,3 +212,7 @@ Index(
 )
 Index("chat_jobs_running_deadline_idx", ChatJob.deadline_at, postgresql_where=text("state = 'running'"))
 Index("chat_jobs_conversation_idx", ChatJob.conversation_id, ChatJob.id)
+
+# Accepted cohorts and actual terminal throughput have independent time windows.
+Index("chat_jobs_operator_accepted_idx", ChatJob.accepted_at, ChatJob.id)
+Index("chat_jobs_operator_finished_idx", ChatJob.finished_at, postgresql_where=ChatJob.finished_at.is_not(None))

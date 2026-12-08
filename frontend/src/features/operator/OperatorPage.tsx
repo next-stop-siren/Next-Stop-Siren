@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useAuth } from '../auth/AuthContext'
+import OperatorRuntime from './OperatorRuntime'
 import './operator.css'
 
 type MonitorData = {
@@ -256,6 +257,7 @@ function StatusPanel({ token }: { token: string }) {
               monitorState !== 'empty' && monitor && <p>이 자료에 기록된 장애·복구 관측이 없습니다.</p>
             )}
           </section>
+          <OperatorRuntime now={now} token={token} onDenied={setDenied} />
         </>
       )}
     </>

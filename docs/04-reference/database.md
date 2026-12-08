@@ -1,6 +1,6 @@
 # 데이터베이스 설계
 
-**Rev 8 · 2026-12-05 (KST), B71-FIX-072 회원 채팅 대기열** · 기준 main: [`654780f`](https://github.com/next-stop-siren/Next-Stop-Siren/tree/654780f9ea29240173cc8e24dc366f57027d146f) + [#141](https://github.com/next-stop-siren/Next-Stop-Siren/issues/141)의 변경
+**Rev 9 · 2026-12-09 (KST), B71-OPS-074 운영자 실행 지표** · 기준 main: [`9fac7f8`](https://github.com/next-stop-siren/Next-Stop-Siren/tree/9fac7f800fe911c2d0a7123da4a8356883a2f8e4) + [#145](https://github.com/next-stop-siren/Next-Stop-Siren/issues/145)의 변경
 
 변경 근거: [PR #57](https://github.com/next-stop-siren/Next-Stop-Siren/pull/57) · [PR #59](https://github.com/next-stop-siren/Next-Stop-Siren/pull/59) · [PR #62](https://github.com/next-stop-siren/Next-Stop-Siren/pull/62) · [#66](https://github.com/next-stop-siren/Next-Stop-Siren/issues/66) · [#75](https://github.com/next-stop-siren/Next-Stop-Siren/issues/75). Rev는 이 문서의 계약·상태·범위 변경을 추적한다. 유지 규칙은 [협업 흐름](../03-development/workflow.md#문서-rev와-변경-이력)을 따른다.
 
@@ -207,6 +207,7 @@ Rev 3까지의 되돌림 SQL(`DROP TABLE` 세 대기열 테이블)은 작업·�
 | 6 | 2026-12-02 | `4c0ba560`의 모델 등록·초기화·readiness를 대조해 본문의 오래된 10개/생성 전용 설명을 12개 및 이메일 가드 설치로 정정했다. 기존 중복 보존 예시와 새 가입 금지를 구분했다. Rev 5의 이메일 이행 절과 과거 Rev 기록은 보존하며 실제 DB 적용은 실행하지 않았다. |
 | 7 | 2026-12-03 | [#136](https://github.com/next-stop-siren/Next-Stop-Siren/issues/136): `users.is_admin` 기본 false·현재 DB 권한 검사·명시적 ID 유지보수와 이메일 guard 결합 이행을 추가했다. 실제 운영 적용·계정 생성은 실행하지 않았다. |
 | 8 | 2026-12-05 | [#141](https://github.com/next-stop-siren/Next-Stop-Siren/issues/141): 새 질문 대기 5개, 수동 재시도에만 10초 간격을 적용하는 예약 규칙을 반영했다. |
+| 9 | 2026-12-09 | [#145](https://github.com/next-stop-siren/Next-Stop-Siren/issues/145): 채팅 작업의 선택적 실행 관측 열과 운영자 접수·종료 조회 인덱스를 추가했다. |
 
 ## 이메일 소유 확인 스키마·기존 DB 이행 (B71-OBS-064)
 
@@ -223,3 +224,13 @@ Rev 3까지의 되돌림 SQL(`DROP TABLE` 세 대기열 테이블)은 작업·�
 ### 관리자 플래그 이행
 
 `users.is_admin`은 boolean NOT NULL, 기본 false다. 테이블 수는 12개로 유지하며 기존 계정을 자동 승격하지 않는다. #128 이메일 guard 이행과 같은 명시적 초기화/검사에서 추가하며, 기존 올바른 권한과 계정·세션·이력을 반복 실행으로 보존한다. readiness는 열 이름뿐 아니라 boolean/NOT NULL/false 기본값도 확인한다. [이행·전용 정상 가입 계정·명시적 ID 유지보수 절차](../03-development/admin-access.md)를 따른다.
+
+## 운영자 실행 지표 스키마 (B71-OPS-074)
+
+`chat_jobs`에 nullable `provider_started_at`, `first_visible_text_at`(timestamptz)와 정형 `failure_category`(text)를 추가한다. 허용된 실패 분류만 저장한다. 기존 행의 관측값은 null로 보존한다. 운영자 상세 조회와 집계에 접수 시각·ID 인덱스 및 종료 시각 인덱스를 사용한다.
+
+기존 DB는 [데이터 보존·복구 절차](../../deploy/data-recovery.md)에 따라 변경 전 백업·복원 확인과 쓰기 중단을 준비하고, 검토된 백엔드 환경에서 새 백엔드 시작 전에 아래 순서로 진행한다.
+
+1. 저장소 루트에서 `uv run --directory backend --no-sync python -m app.runtime_metrics_schema`로 읽기 점검한다. 이행 필요는 종료 2다.
+2. 승인된 이행 범위에서 같은 명령에 `--apply`를 붙인다. 짧은 잠금 대기 상한과 문장 실행 상한을 적용하며 열, 제약, 인덱스를 하나의 트랜잭션으로 추가한다. 실패하면 롤백한다.
+3. 읽기 점검을 다시 실행해 종료 0을 확인하고 새 백엔드를 시작한다. 앱 시작 이후 readiness와 운영자 권한 경계를 확인한다. 운영 DB 이행과 서비스 재시작은 별도 운영 승인에서 수행한다.

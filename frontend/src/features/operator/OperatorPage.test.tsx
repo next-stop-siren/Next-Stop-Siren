@@ -26,6 +26,14 @@ const body = {
     },
   },
 }
+function withRuntimeFixture(status: () => Promise<Response>) {
+  return vi.fn((path: string, _request?: RequestInit) => {
+    if (path === '/api/operator/status') return status()
+    // Runtime UI is exercised by the operator browser fixture.
+    return new Promise<Response>(() => {})
+  })
+}
+
 beforeEach(() => {
   Object.assign(state, { status: 'authenticated', accessToken: 'operator-token', user: { id: '101' } })
 })
@@ -46,7 +54,7 @@ describe('operator dashboard', () => {
     expect(fetcher).not.toHaveBeenCalled()
   })
   it('shows real contract readiness and newest-first observed history', async () => {
-    const fetcher = vi.fn().mockResolvedValue(Response.json(body))
+    const fetcher = withRuntimeFixture(async () => Response.json(body))
     vi.stubGlobal('fetch', fetcher)
     render(<OperatorPage />)
     await screen.findByText('준비 미완료')
@@ -54,9 +62,9 @@ describe('operator dashboard', () => {
     expect(screen.getByText('비활성화됨')).toBeTruthy()
     expect(screen.getByText('상태 조회 시각').querySelector('time')?.dateTime).toBe(new Date(now * 1000).toISOString())
     expect(screen.getAllByRole('row')[1].textContent).toContain('복구 관측')
-    expect(fetcher.mock.calls[0][1].headers.Authorization).toBe('Bearer operator-token')
+    expect(fetcher.mock.calls[0][1]?.headers).toEqual({ Authorization: 'Bearer operator-token' })
     fireEvent.click(screen.getByRole('button', { name: '상태 새로고침' }))
-    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(fetcher.mock.calls.filter(([path]) => path === '/api/operator/status')).toHaveLength(2))
   })
   it.each([
     ['missing', '모니터에서 받은 이력 자료가 없습니다.'],
@@ -64,12 +72,17 @@ describe('operator dashboard', () => {
     ['invalid', '이력 자료를 읽을 수 없어 기록을 표시할 수 없습니다.'],
     ['stale', '마지막으로 확보한 이력입니다. 더 최근 기록은 확인할 수 없습니다.'],
   ])('labels %s without fabricated history', async (status, historyMessage) => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ ...body, monitor: { status, data: null } })))
+    vi.stubGlobal(
+      'fetch',
+      withRuntimeFixture(async () => Response.json({ ...body, monitor: { status, data: null } })),
+    )
     render(<OperatorPage />)
     await screen.findByText('준비 미완료')
     expect(screen.queryByRole('table')).toBeNull()
     expect(screen.getByText(historyMessage)).toBeTruthy()
-    expect(screen.getByRole('status').textContent).not.toBe('최근 모니터 관측 자료입니다.')
+    expect(screen.getAllByRole('status').some((node) => node.textContent === '최근 모니터 관측 자료입니다.')).toBe(
+      false,
+    )
   })
   it.each([
     [401, '로그인 세션을 확인해 주세요.'],
@@ -85,7 +98,11 @@ describe('operator dashboard', () => {
     expect(fetcher).toHaveBeenCalledTimes(1)
   })
   it('allows retry after network failure', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(Response.json(body)))
+    const status = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockImplementation(async () => Response.json(body))
+    vi.stubGlobal('fetch', withRuntimeFixture(status))
     render(<OperatorPage />)
     expect((await screen.findByRole('alert')).textContent).toBe('운영 상태와 장애·복구 이력을 불러오지 못했습니다.')
     expect(screen.queryByRole('table')).toBeNull()

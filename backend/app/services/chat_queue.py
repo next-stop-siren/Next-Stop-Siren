@@ -38,7 +38,7 @@ from typing import Literal, Protocol, cast
 from sqlalchemy.orm import Session
 
 from app.integrations.provider import ContextMessage
-from app.models.chat_job import ChatJob
+from app.models.chat_job import ChatJob, FailureCategory
 from app.models.conversation import Message
 from app.repositories import chat_jobs as repository
 from app.repositories import conversations as conversation_repository
@@ -133,6 +133,10 @@ class Outcome:
     status: Literal["completed", "failed", "interrupted"]
     text: str | None = None
     error_code: str | None = None
+    # Operator observations augment the outcome without changing its public semantics.
+    provider_started_at: datetime | None = field(default=None, compare=False)
+    first_visible_text_at: datetime | None = field(default=None, compare=False)
+    failure_category: FailureCategory | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         if (self.status == "completed") != (self.text is not None and bool(self.text.strip())):
@@ -314,6 +318,7 @@ def _end_unstarted(
     session: Session, ledger: QuotaLedger, job: ChatJob, state: str, now: datetime, changes: Changes
 ) -> None:
     job.state = state
+    job.failure_category = "queue_expired" if state == "expired" else None
     job.paused_by_message_id = None
     job.finished_at = now
     session.flush()
@@ -326,11 +331,20 @@ def _expire_due(session: Session, ledger: QuotaLedger, user_id: int, now: dateti
         _end_unstarted(session, ledger, job, "expired", now, changes)
 
 
-def _conclude(session: Session, ledger: QuotaLedger, job: ChatJob, answer: Message, now: datetime) -> Changes:
+def _conclude(
+    session: Session,
+    ledger: QuotaLedger,
+    job: ChatJob,
+    answer: Message,
+    now: datetime,
+    *,
+    failure_category: FailureCategory | None = None,
+) -> Changes:
     """End a running job with the outcome its answer stored, resolve the quota once and update the hold."""
     changes = Changes()
     # `finish_answer` keeps an answer that is no longer pending as it was stored.
     job.state = answer.status if answer.status in ("completed", "failed", "interrupted") else "interrupted"
+    job.failure_category = failure_category if job.state != "completed" else None
     job.finished_at = now
     session.flush()
     _resolve(session, ledger, job, changes)
@@ -359,7 +373,9 @@ def _reconcile(session: Session, ledger: QuotaLedger, job: ChatJob, now: datetim
     """Close a running job whose execution is over: keep a stored completed answer, else interrupt it."""
     assert job.answer_message_id is not None
     answer = repository.get_message(session, job.answer_message_id)
+    failure_category: FailureCategory | None = None
     if answer.status == "pending":
+        failure_category = "worker_interrupted"
         answer = conversation_repository.finish_answer(
             session,
             job.conversation_id,
@@ -369,7 +385,7 @@ def _reconcile(session: Session, ledger: QuotaLedger, job: ChatJob, now: datetim
             error_code=OUTCOME_UNKNOWN.error_code,
         )
     logger.warning("Running job reconciled, job_id=%s, answer_status=%s", job.id, answer.status)
-    return _conclude(session, ledger, job, answer, now)
+    return _conclude(session, ledger, job, answer, now, failure_category=failure_category)
 
 
 def recover(session: Session, ledger: QuotaLedger, user_id: int, *, now: datetime | None = None) -> Changes:
@@ -459,7 +475,10 @@ def finish(
         content=outcome.text,
         error_code=outcome.error_code,
     )
-    return _conclude(session, ledger, job, answer, now)
+    job.provider_started_at = outcome.provider_started_at
+    job.first_visible_text_at = outcome.first_visible_text_at
+    category = outcome.failure_category if answer.status == outcome.status else None
+    return _conclude(session, ledger, job, answer, now, failure_category=category)
 
 
 def cancel(

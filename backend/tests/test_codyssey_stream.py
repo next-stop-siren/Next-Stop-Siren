@@ -19,7 +19,7 @@ import uuid
 import pytest
 
 from app.integrations.codyssey import APPROVED_MODEL, CodysseyGptProvider, GptSettings
-from app.integrations.provider import ContextMessage, ProviderFailed, ProviderTimeout
+from app.integrations.provider import ContextMessage, ProviderFailed, ProviderRateLimited, ProviderTimeout
 from app.services import chat_queue, chat_runner
 from app.services.chat_queue import Changes, Claimed, Outcome
 
@@ -239,6 +239,7 @@ def test_a_refused_request_fails_before_any_piece_with_no_retry_or_other_model(g
     gpt.reply = reply
     pieces, error = read(gpt)
     assert pieces == [] and isinstance(error, ProviderFailed)
+    assert isinstance(error, ProviderRateLimited) is (reply[0] == 429)
     assert len(gpt.requests) == 1 and gpt.requests[0].body["model"] == "gpt-5.5"
     assert f"outcome=http_error status={reply[0]}" in caplog.text
     assert "rate limit" not in caplog.text and "insufficient_quota" not in caplog.text
