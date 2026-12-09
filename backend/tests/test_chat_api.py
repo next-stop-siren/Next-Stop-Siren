@@ -13,7 +13,9 @@ from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+import httpx
 import pytest
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from app.api import chat as chat_api
 from app.api import chat_events
@@ -41,6 +43,9 @@ class FakeSession:
 
     def commit(self) -> None:
         self.commits += 1
+
+    def flush(self) -> None:
+        pass
 
     def rollback(self) -> None:
         pass
@@ -184,12 +189,70 @@ def test_a_since_without_a_time_zone_is_422(api):
 
 def test_a_new_question_is_202_with_the_job_and_limits_and_is_announced(api, monkeypatch):
     admit_with(monkeypatch, chat_queue.Admission(QUESTION_ROW, job(), created=True))
+
+    def notice(_events, _user_id, ids, *, open_session):
+        assert api.session.commits == 1
+        assert callable(open_session)
+        api.published.append(ids)
+
+    monkeypatch.setattr(ChatEvents, "notify", notice)
     response = send()
     assert response.status_code == 202
     body = response.json()
     assert body["answer"] is None and body["job"] == PAUSED_JSON and body["limits"] == LIMITS_JSON
     assert body["question"]["id"] == "9005"
     assert api.session.commits == 1 and api.published == [[7003]]
+
+
+def test_admission_wakes_before_responding_and_optional_sse_failure_follows_the_body(api, monkeypatch):
+    admit_with(monkeypatch, chat_queue.Admission(QUESTION_ROW, job(), created=True))
+    order = []
+
+    def wake(_events):
+        assert api.session.commits == 1
+        order.append("wake")
+
+    def checkout():
+        order.append("subscriber database")
+        raise PoolTimeoutError("synthetic optional checkout failure")
+
+    monkeypatch.setattr(ChatEvents, "wake", wake)
+    monkeypatch.setattr(ChatEvents, "subscribed", lambda *_args: True)
+    monkeypatch.setattr(ChatEvents, "_end_member", lambda *_args: order.append("reconnect"))
+    monkeypatch.setattr(chat_api, "get_session_factory", checkout)
+
+    async def observed_asgi(scope, receive, send):
+        async def observe(message):
+            await send(message)
+            if message["type"] == "http.response.body" and not message.get("more_body", False):
+                order.append("body sent")
+
+        await app(scope, receive, observe)
+
+    async def post():
+        transport = httpx.ASGITransport(app=observed_asgi)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            return await client.post(QUESTION_PATH, json={"content": "질문", "request_key": "k-1"})
+
+    response = asyncio.run(post())
+    assert response.status_code == 202 and response.json()["job"] == PAUSED_JSON
+    assert order == ["wake", "body sent", "subscriber database", "reconnect"]
+
+
+def test_failed_worker_wake_still_attempts_sse_notification(api, monkeypatch):
+    admit_with(monkeypatch, chat_queue.Admission(QUESTION_ROW, job(), created=True))
+
+    def wake(_events):
+        raise RuntimeError("synthetic wake failure")
+
+    def notice(_events, _user_id, ids, *, open_session):
+        api.published.append(ids)
+        raise RuntimeError("synthetic notification failure")
+
+    monkeypatch.setattr(ChatEvents, "wake", wake)
+    monkeypatch.setattr(ChatEvents, "notify", notice)
+    assert send().status_code == 202
+    assert api.published == [[7003]]
 
 
 @pytest.mark.parametrize(
