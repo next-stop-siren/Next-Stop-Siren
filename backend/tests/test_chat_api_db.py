@@ -14,9 +14,12 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import func, select, update
+from sqlalchemy import event, func, select, update
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.orm import Session
 
+from app.api import chat as chat_api
+from app.api.chat_events import ChatEvents
 from app.db import get_session
 from app.main import app
 from app.models.chat_job import ChatJob, ConversationHold
@@ -113,6 +116,75 @@ def run(session, user_id, outcome):
 def reservation(session, job_id):
     session.expire_all()
     return session.get(QuotaReservation, session.get(ChatJob, job_id).reservation_id)
+
+
+@pytest.mark.parametrize("fail_before_commit", [False, True])
+def test_question_receipt_uses_no_db_after_commit_and_failed_commit_stores_nothing(
+    committed_sessions, monkeypatch, fail_before_commit
+):
+    with committed_sessions() as setup:
+        user_id = save(setup, User(email="receipt@example.test", password_hash="fake-hash"))
+        conversation_id = save(setup, Conversation(user_id=user_id))
+        setup.commit()
+
+    order = []
+    request_session = committed_sessions(expire_on_commit=True)
+    engine = request_session.get_bind()
+
+    def before_commit(_session):
+        if fail_before_commit:
+            raise PoolTimeoutError("synthetic pre-commit failure")
+
+    def after_commit(_session):
+        order.append("committed")
+
+    def checkout(*_args):
+        if "committed" in order:
+            order.append("post-commit checkout")
+            raise PoolTimeoutError("synthetic post-commit pool exhaustion")
+
+    def dependency():
+        with request_session:
+            try:
+                yield request_session
+            finally:
+                request_session.rollback()
+
+    def no_optional_connection():
+        pytest.fail("the optional SSE connection is unnecessary without subscribers")
+
+    sign_in(user_id)
+    app.dependency_overrides[get_session] = dependency
+    monkeypatch.setattr(chat_api, "get_session_factory", no_optional_connection)
+    monkeypatch.setattr(ChatEvents, "wake", lambda *_args: order.append("wake"))
+    event.listen(request_session, "before_commit", before_commit)
+    event.listen(request_session, "after_commit", after_commit)
+    event.listen(engine, "checkout", checkout)
+    path = f"/api/conversations/{conversation_id}/messages"
+    payload = {"content": "질문", "request_key": "receipt"}
+    try:
+        response = call("POST", path, json=payload)
+    finally:
+        event.remove(engine, "checkout", checkout)
+        app.dependency_overrides.clear()
+
+    with committed_sessions() as inspect:
+        if fail_before_commit:
+            assert response.status_code == 503 and error_of(response)["code"] == "temporarily_unavailable"
+            assert order == []
+            for model in (Message, ChatJob, QuotaReservation):
+                assert inspect.scalar(select(func.count()).select_from(model)) == 0
+        else:
+            assert response.status_code == 202
+            assert order == ["committed", "wake"]
+            body = response.json()
+            assert body["question"]["id"] == body["job"]["question_message_id"]
+            assert body["job"]["state"] == "queued" and body["job"]["position"] == 1
+            assert body["job"]["allowed_actions"] == ["cancel"]
+            assert body["limits"]["daily"]["reserved"] == body["limits"]["six_hour"]["reserved"] == 1
+            assert inspect.get(ChatJob, int(body["job"]["id"])).question_message_id == int(body["question"]["id"])
+            for model in (Message, ChatJob, QuotaReservation):
+                assert inspect.scalar(select(func.count()).select_from(model)) == 1
 
 
 def test_admission_reserves_both_periods_and_the_same_key_never_reserves_again_even_at_zero(session, seeded):

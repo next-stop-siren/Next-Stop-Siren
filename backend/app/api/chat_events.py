@@ -277,16 +277,17 @@ class ChatEvents:
             # The last connection closed after the subscription check.
             _not_sent(user_id, job_ids, "no_subscription")
 
-    def notify(self, user_id: int, job_ids: Sequence[int]) -> None:
-        """The worker's `notify`: publish on a session of its own."""
-        if self._sessions is None:
+    def notify(self, user_id: int, job_ids: Sequence[int], *, open_session: SessionOpener | None = None) -> None:
+        """Publish with an independent session and skip opening it without subscribers."""
+        sessions = self._sessions if open_session is None else open_session
+        if sessions is None:
             _not_sent(user_id, job_ids, "no_worker")
             return
         if not self.subscribed(user_id):
             _not_sent(user_id, job_ids, "no_subscription")
             return
         try:
-            with self._sessions() as session:
+            with sessions() as session:
                 self.publish(session, user_id, job_ids)
                 session.rollback()
         except Exception as error:

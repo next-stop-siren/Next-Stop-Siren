@@ -9,11 +9,11 @@ import logging
 from collections.abc import Sequence
 from typing import Annotated, Protocol
 
-from fastapi import APIRouter, Depends, Path, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Path, Query, Request, Response
 from sqlalchemy.orm import Session
 
 from app.api.auth import current_user_id
-from app.api.chat import LEDGER, after_commit, current_limits, quota_refusal
+from app.api.chat import LEDGER, after_admission, after_commit, current_limits, quota_refusal
 from app.api.chat_payloads import job_out, message_out
 from app.api.errors import ApiError, ApiErrorCode, not_found
 from app.schemas.chat import (
@@ -118,7 +118,7 @@ def list_messages(
 
 
 def accepted(session: Session, user_id: int, admission: chat_queue.Admission, response: Response) -> Accepted:
-    """`202` while the job has not ended, `200` for a stored one that has; read after the commit."""
+    """`202` while the job has not ended, `200` for a stored one that has; materialize before committing."""
     job = admission.job
     if job is None:
         # A question or retry the synchronous API stored before the queue: it has its answer but no job.
@@ -140,6 +140,34 @@ def accepted(session: Session, user_id: int, admission: chat_queue.Admission, re
     )
 
 
+def commit_admission(
+    session: Session,
+    user_id: int,
+    admission: chat_queue.Admission,
+    request: Request,
+    response: Response,
+    background_tasks: BackgroundTasks,
+) -> Accepted:
+    # The production session disables autoflush. The receipt must see pending
+    # changes to both the job and its reservation within this transaction.
+    session.flush()
+    result = accepted(session, user_id, admission, response)
+    job = admission.job
+    created_job = (job.kind, job.id, job.reservation_id) if admission.created and job is not None else None
+    session.commit()
+    if created_job is not None:
+        kind, job_id, reservation_id = created_job
+        logger.info(
+            "%s queued, trace_id=%s, job_id=%s, reservation_id=%s",
+            "Retry" if kind == "retry" else "Question",
+            request_trace_id(request),
+            job_id,
+            reservation_id,
+        )
+        after_admission(request, background_tasks, user_id, job_id)
+    return result
+
+
 ADMISSION_RESPONSES: dict[int | str, dict[str, object]] = {
     200: {"model": Accepted, "description": "The key was already admitted and its job has ended."},
     202: {"model": Accepted, "description": "Admitted, or the key was already admitted and its job has not ended."},
@@ -157,25 +185,14 @@ def send_question(
     session: DbSession,
     request: Request,
     response: Response,
+    background_tasks: BackgroundTasks,
 ) -> Accepted:
     """Queue a question with its quota reservation; the same key and body return the stored job instead."""
-    trace_id = request_trace_id(request)
     try:
         admission = chat_queue.admit_question(session, LEDGER, user_id, conversation_id, body.content, body.request_key)
     except REFUSALS as error:
         raise refusal(error) from None
-    session.commit()
-    if admission.created and admission.job is not None:
-        logger.info(
-            "Question queued, trace_id=%s, job_id=%s, reservation_id=%s",
-            trace_id,
-            admission.job.id,
-            admission.job.reservation_id,
-        )
-    result = accepted(session, user_id, admission, response)
-    if admission.created and admission.job is not None:
-        after_commit(request, session, user_id, [admission.job.id])
-    return result
+    return commit_admission(session, user_id, admission, request, response, background_tasks)
 
 
 @router.post(
@@ -194,25 +211,14 @@ def retry_answer(
     session: DbSession,
     request: Request,
     response: Response,
+    background_tasks: BackgroundTasks,
 ) -> Accepted:
     """Queue a new attempt of the question `message_id`; the same retry key returns that attempt instead."""
-    trace_id = request_trace_id(request)
     try:
         admission = chat_queue.admit_retry(session, LEDGER, user_id, conversation_id, message_id, body.retry_key)
     except REFUSALS as error:
         raise refusal(error) from None
-    session.commit()
-    if admission.created and admission.job is not None:
-        logger.info(
-            "Retry queued, trace_id=%s, job_id=%s, reservation_id=%s",
-            trace_id,
-            admission.job.id,
-            admission.job.reservation_id,
-        )
-    result = accepted(session, user_id, admission, response)
-    if admission.created and admission.job is not None:
-        after_commit(request, session, user_id, [admission.job.id])
-    return result
+    return commit_admission(session, user_id, admission, request, response, background_tasks)
 
 
 @router.post(

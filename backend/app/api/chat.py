@@ -1,13 +1,14 @@
 """The signed-in member's chat jobs: list, read, cancel before they run, limits and the subscription (#53)."""
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import AbstractContextManager
 from datetime import UTC, datetime
 from typing import Annotated
 
 import anyio
-from fastapi import APIRouter, Depends, Path, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Path, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import AwareDatetime
@@ -20,10 +21,13 @@ from app.api.chat_payloads import item_out, job_out, limits_out
 from app.api.errors import ApiError, not_found
 from app.schemas.chat import Canceled, DecimalId, EmptyBody, ErrorBody, JobItem, JobPage, LimitsOut
 from app.db import get_session, get_session_factory
+from app.observability import SafeError
 from app.repositories import chat_jobs as job_repository
 from app.repositories import conversations as conversation_repository
 from app.security.tokens import VerifiedToken
 from app.services import chat_queue, chat_views, quota
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/chat",
@@ -53,6 +57,24 @@ def after_commit(request: Request, session: Session, user_id: int, job_ids: Sequ
     events = chat_events(request)
     events.publish(session, user_id, job_ids)
     events.wake()
+
+
+def _publish_admission(events: ChatEvents, user_id: int, job_id: int) -> None:
+    try:
+        # Resolve lazily, so a request without subscribers needs no extra connection.
+        events.notify(user_id, [job_id], open_session=lambda: get_session_factory()())
+    except Exception as error:
+        logger.error("Chat admission notification failed, job_id=%s, %s", job_id, SafeError.of(error))
+
+
+def after_admission(request: Request, background_tasks: BackgroundTasks, user_id: int, job_id: int) -> None:
+    """Wake promptly after commit and refresh subscribed views after sending the response."""
+    events = chat_events(request)
+    try:
+        events.wake()
+    except Exception as error:
+        logger.error("Chat admission wake failed, job_id=%s, %s", job_id, SafeError.of(error))
+    background_tasks.add_task(_publish_admission, events, user_id, job_id)
 
 
 def current_limits(session: Session, user_id: int) -> LimitsOut:
