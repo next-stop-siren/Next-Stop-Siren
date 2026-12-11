@@ -10,8 +10,10 @@ REPOSITORY = "next-stop-siren/Next-Stop-Siren"
 OWNER = "xifoxy-ru"
 PUBLISH_WORKFLOW = ".github/workflows/publish-pilot.yml"
 CI_WORKFLOW = ".github/workflows/ci.yml"
+OPERATOR_COMPOSE = "compose.operator.yaml"
 FILES = {
     "compose.yaml": "deploy/compose.yaml",
+    OPERATOR_COMPOSE: "deploy/compose.operator.yaml",
     "server_deploy.py": "deploy/actions/server_deploy.py",
     "contract.py": "deploy/actions/contract.py",
     "ssm-document.json": "deploy/actions/ssm-document.json",
@@ -31,6 +33,11 @@ def matches(pattern: str, value: object) -> bool:
 
 def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def valid_release_files(names: set[str]) -> bool:
+    # Read existing frozen bundles as well as new bundles with the pinned overlay.
+    return names == set(FILES) or names == set(FILES) - {OPERATOR_COMPOSE}
 
 
 def canonical(value: object) -> bytes:
@@ -86,16 +93,17 @@ def validate_release(release: dict) -> dict:
         image_repository(repository)
         require(matches(HEX, sha), "release_digest")
     require(release["frontend"].split("@")[0] != release["backend"].split("@")[0], "distinct_images")
-    require(isinstance(release["files"], dict) and set(release["files"]) == set(FILES), "release_files")
+    require(isinstance(release["files"], dict) and valid_release_files(set(release["files"])), "release_files")
     require(all(matches(HEX, value) for value in release["files"].values()), "release_file_hash")
     return release
 
 
 def validate_directory(directory: Path) -> dict:
-    expected = {"release.json", *FILES}
-    require({p.name for p in directory.iterdir()} == expected, "artifact_paths")
+    paths = {p.name for p in directory.iterdir()}
+    require("release.json" in paths and valid_release_files(paths - {"release.json"}), "artifact_paths")
     require(all(p.is_file() and not p.is_symlink() for p in directory.iterdir()), "artifact_file_type")
     release = validate_release(read_json((directory / "release.json").read_bytes()))
+    require(paths == {"release.json", *release["files"]}, "artifact_paths")
     for name, sha in release["files"].items():
         require(digest((directory / name).read_bytes()) == sha, "artifact_file_hash")
     return release

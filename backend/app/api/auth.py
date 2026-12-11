@@ -34,6 +34,7 @@ from app.security.session_values import verify_csrf_token
 from app.security.tokens import TokenVerifyError, VerifiedToken, verify_access, verify_refresh_token
 from app.services.login import (
     InvalidCredentials,
+    LoginResult,
     LoginUnavailable,
     cancel_login,
     create_login_session,
@@ -152,6 +153,23 @@ def login_session() -> Iterator[Session]:
     yield from registration_session()
 
 
+def _set_login_cookies(
+    request: Request, response: Response, result: LoginResult, session: Session, settings: AuthSettings
+) -> str:
+    """Reject a failed cookie response and compensate only the committed login root."""
+    try:
+        return set_auth_cookies(response, result.refresh, settings)
+    except AuthCookieError as exc:
+        try:
+            cancel_login(result, session, settings)
+        except LoginUnavailable as cancellation:
+            failure = cancellation.failure or FailureDetails.from_exception("compensation", cancellation)
+            login_compensation_failed(request, failure)
+        else:
+            login_cancelled(request)
+        raise ApiError("temporarily_unavailable", failure=FailureDetails.from_exception("cookie", exc)) from None
+
+
 @router.post(
     "/login",
     status_code=200,
@@ -173,19 +191,7 @@ def login(
         with local_login_attempt(body, session, limiter, client_ip) as attempt:
             result = create_login_session(body, session, settings)
             login_saved(request)
-            try:
-                csrf_token = set_auth_cookies(response, result.refresh, settings)
-            except AuthCookieError as exc:
-                try:
-                    cancel_login(result, session, settings)
-                except LoginUnavailable as cancellation:
-                    failure = cancellation.failure or FailureDetails.from_exception("compensation", cancellation)
-                    login_compensation_failed(request, failure)
-                else:
-                    login_cancelled(request)
-                raise ApiError(
-                    "temporarily_unavailable", failure=FailureDetails.from_exception("cookie", exc)
-                ) from None
+            csrf_token = _set_login_cookies(request, response, result, session, settings)
             body_response = LoginResponse(user=result.user, access_token=result.access.token, csrf_token=csrf_token)
             response.headers["Cache-Control"] = "no-store"
             response.headers["Pragma"] = "no-cache"

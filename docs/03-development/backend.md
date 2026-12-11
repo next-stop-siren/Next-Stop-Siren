@@ -1,5 +1,9 @@
 # 백엔드 작업 지침
 
+**Rev 1 · 2026-12-12 (KST)** · 코드 기준 [`2d9782d`](https://github.com/next-stop-siren/Next-Stop-Siren/tree/2d9782d730959295fcb5689e01cf20bc4bd12597)
+
+변경 근거는 [회원 채팅 연결 PR #78](https://github.com/next-stop-siren/Next-Stop-Siren/pull/78), [Codyssey 연결 PR #111](https://github.com/next-stop-siren/Next-Stop-Siren/pull/111), [11월 28일 파일럿 배포 기록](https://github.com/next-stop-siren/Next-Stop-Siren/actions/runs/46039251506)이다. Rev 유지 방법은 [협업 흐름](workflow.md#문서-rev와-변경-이력)을 따른다.
+
 [회원 채팅 정책](../04-reference/chat-policy.md)의 접수·실행·구독 분리와 영속 복구는 #52 기반, #15 예약·정산, #53 API 통합으로 구현했다. 계약은 [API 기준의 회원 채팅 대기열](../04-reference/api.md#회원-채팅-대기열-53)이다. 테스트가 앱을 띄울 때는 `tests/conftest.py`가 `CHAT_WORKER=off`로 실행기를 끄며, 실행기가 필요한 테스트만 켠다.
 
 연결 종료와 작업 수명은 PR #62에서 분리했다. 현재 실행기는 결과 불명 호출을 자동 반복하지 않고 늦은 결과의 덮어쓰기를 막는다. 제공자 호출·비용의 exactly-once는 보장하지 않는다.
@@ -48,7 +52,9 @@ Python 모듈·함수·변수는 `snake_case`, 클래스는 `PascalCase`를 쓴�
 
 ## 채팅과 오류
 
-채팅에는 필요한 이전 문맥을 전달하고 질문·응답을 사용자별로 저장·조회한다. S11 실제 연결의 고정 모델·30초 기한·자동 재시도 금지·완성 쌍 문맥은 [GPT 기준](../04-reference/ai.md)을 따른다. 실행 경로는 완료 쌍만 질문 기준 쌍 순서로 읽는다([#66](https://github.com/next-stop-siren/Next-Stop-Siren/issues/66), [API의 알려진 차이](../04-reference/api.md#알려진-구현-차이와-인수-확인)). `app/services/chat_context.py`는 그 순서를 그대로 쌍으로 묶고 입력 길이 상한(과거 대화 + 현재 질문 16,000자, #68 승인) 안에서 가장 최근 쌍만 보낸다. DB 이력은 유지하며 실제 화면의 작업·구독 연결은 남아 있다. 예상 가능한 실패는 명시적인 예외·결과로 처리하며 모든 오류를 잡아 성공 응답으로 바꾸지 않는다. 외부 서비스·DB 오류의 세부 정보나 비밀값은 클라이언트에 노출하지 않고 서버 기록과 사용자 응답을 분리한다.
+채팅에는 필요한 이전 문맥을 전달하고 질문·응답을 사용자별로 저장·조회한다. S11 실제 연결의 고정 모델·30초 기한·자동 재시도 금지·완성 쌍 문맥은 [GPT 기준](../04-reference/ai.md)을 따른다. 실행 경로는 완료 쌍만 질문 기준 쌍 순서로 읽는다([#66](https://github.com/next-stop-siren/Next-Stop-Siren/issues/66), [API의 알려진 차이](../04-reference/api.md#알려진-구현-차이와-인수-확인)). `app/services/chat_context.py`는 그 순서를 그대로 쌍으로 묶고 입력 길이 상한(과거 대화 + 현재 질문 16,000자, #68 승인) 안에서 가장 최근 쌍만 보낸다. 예상 가능한 실패는 명시적인 예외·결과로 처리한다. 외부 서비스·DB 오류의 세부 정보나 비밀값은 서버 기록으로 제한하고 사용자에게는 공개 오류를 반환한다.
+
+회원 화면은 질문 접수 응답 `202`의 작업과 한도를 먼저 반영한다. 이후 `Authorization` 헤더를 붙인 `fetch`로 회원 단위 `GET /api/chat/events` SSE를 읽어 진행 상태와 임시 답변을 표시한다. 완료 이벤트를 받은 뒤 저장된 답변을 표시한다. 재연결 시 `since` 스냅샷과 필요한 작업 조회로 상태를 복구하고, 대화를 열면 저장된 메시지와 작업 이력을 함께 읽는다. 경로와 이벤트 계약은 [회원 채팅 대기열 API](../04-reference/api.md#회원-채팅-대기열-53)를 따른다.
 
 저장과 응답의 순서를 정해 부분 실패가 성공으로 보이지 않게 한다.
 
@@ -57,11 +63,13 @@ Python 모듈·함수·변수는 `snake_case`, 클래스는 `PascalCase`를 쓴�
 `app/integrations/codyssey.py`의 `CodysseyGptProvider`가 [GPT 기준](../04-reference/ai.md)의 실제 어댑터다. `complete`와 대기열 실행기가 쓰는 `stream`(#68)이 있다. `get_provider()`는 기본적으로 모의 제공자를 사용한다. 서버에서 `CHAT_PROVIDER=codyssey`를 정확히 지정하면 실제 어댑터를 선택한다. 운영 활성화·실제 호출은 별도 승인과 검증 뒤에 한다.
 
 - **설정:** 서버의 `CHAT_PROVIDER`는 미설정·`mock`이면 mock, `codyssey`이면 실제 어댑터다. 그 밖의 값은 시작 실패이며 대체하지 않는다. 작업 실행기 시작 시 읽으므로 변경 후 재시작한다. 실제 선택 시 서버 `.env`의 `CODYSSEY_API_KEY`(본인 키)·`CODYSSEY_BASE_URL`·`CODYSSEY_MODEL`을 읽는다. URL·모델이 승인값과 다르면 거부한다.
-- **호출:** `complete`·`stream` 모두 `max_completion_tokens=2048`로 제한하고 표준 라이브러리 `http.client`로 한 번만 요청한다. Codyssey 호환성은 아직 실제 검증하지 않았다. 자동 재시도·모델 대체가 없고 429·할당 부족을 포함한 비정상 응답은 `ProviderFailed`(기존 502)다.
+- **호출**은 `complete`·`stream` 모두 `max_completion_tokens=2048`로 제한하고 표준 라이브러리 `http.client`로 한 번만 요청한다. 자동 재시도·모델 대체가 없고 429·할당 부족을 포함한 비정상 응답은 `ProviderFailed`(기존 502)다.
 - **완성 판정:** `finish_reason`이 `stop`인 답변만 완성이다. 길이 제한(`length`)·필터링(`content_filter`)·이유 없음·문자열이 아닌 값(배열·객체 등)은 `ProviderFailed`로 `failed` 저장하며 `completed`로 저장하지 않는다. `stream`은 `stop` 뒤 `data: [DONE]`이 와야 완성이고, `[DONE]` 없이 끝나거나 오류·잘못된 조각이 오면 이미 보낸 조각이 있어도 `ProviderFailed`다. 부분 출력은 저장하지 않는다.
 - **30초 기한·취소:** 기한이 지나면 연결을 닫아 대기를 끝내고 `ProviderTimeout`(기존 504)을 낸다. 연결 대기 중에 기한이 지나면 연결이 열린 뒤에도 요청을 보내지 않는다. 취소는 전송 완료를 기다리지 않으며, 지연된 전송은 닫힌 소켓에서 실패한다. 늦은 결과는 버린다. 제공자 쪽 생성·차감 중단은 보장하지 않는다.
 - **기록:** 어댑터는 모드·결과·HTTP 상태·종료 이유 분류·조각 수·소요 시간만 남기고, 문맥 구성은 보낸·제외한 쌍 수와 문자 수만 남긴다. 실행기의 예외는 #70의 `SafeError` 분류로만 기록하며 예외 원문·traceback을 남기지 않는다. 응답 스트림의 `close()` 실패도 보조 스레드 밖으로 내보내지 않고 `Provider stream close failed, job_id=…`로만 남기며, 이미 정해진 결과는 바꾸지 않는다.
 - **작업 ID 추적(#70):** 접수 시 남긴 `job_id`로 한 작업을 끝까지 따라간다. `Question queued`/`Retry queued`(`reservation_id` 포함) → `Job started` → `Provider call ended` → `Job outcome stored` → `Quota resolved`(`quota=settled|refunded|already_resolved`) → `Chat events published` 순이다. `published`의 `connections`는 이번 알림을 전송 대기열에 모두 넣은 연결 수다. 넣지 못한 연결은 `Chat events not sent, reason=…`로 남긴다. 사유는 연결이 밀려 종료된 `backlog`, 이미 끊긴 `closed`, 구독이 없는 `no_subscription`, 실행기가 연결되지 않은 `no_worker`다. 넣지 못한 연결은 재연결 뒤 `since` 스냅샷으로 저장된 결과를 받는다. 한도 정산 줄은 커밋 뒤에만 남겨 롤백된 차감·해제를 성공으로 읽지 않게 한다. 중간에 멈추면 `Job run stopped, …, stage=claim|start_notify|generate|outcome_notify`가 멈춘 단계를 남기고, 결과·한도 저장 실패는 `Job outcome not stored`다. 알림 실패 줄(`Chat event publish failed`/`Chat event session failed`)에도 `job_ids`가 붙는다.
+
+2026-11-28 02:13 KST 파일럿에서 횡단보도 관련 질문 1건의 답변 완료와 저장을 확인했다. 새로고침 뒤 같은 답변 전문이 표시됐고 일일·6시간 잔여 한도는 각각 1회 줄어든 상태로 유지됐다. 배포 커밋의 제공자 선택은 고정 문구를 반환하는 mock과 Codyssey `gpt-5.5` 스트림 두 경로였다. 저장된 비모의 답변을 이 구현과 대조해 해당 요청의 Codyssey 응답으로 확인했다. EC2의 개별 요청 로그와 제공자의 토큰·과금 자료는 조회하지 않았다. [배포 기록](https://github.com/next-stop-siren/Next-Stop-Siren/actions/runs/46039251506) · [배포 코드](https://github.com/next-stop-siren/Next-Stop-Siren/blob/6983d45f75ce1c80745047981fc8222a0b1bde2a/backend/app/integrations/provider.py)
 
 선택·시작 실패 검사는 `tests/test_provider_selection.py`에서 DB·외부 요청 없이 수행한다. 모의 검사는 `tests/test_codyssey_provider.py`(`complete`)와 `tests/test_codyssey_stream.py`(`stream`과 실행기 연결)가 로컬 대체 서버로 수행한다. 실제 스모크는 질문을 대기열에 접수하고 실행기로 실제 어댑터를 1회 부른 뒤 이력을 다시 읽는다. 실제 호출은 별도 승인 뒤에만 실행한다. 실제 스모크는 `live` 표시가 있어 `--run-live` 없이는 CI·`-m db`에서도 건너뛴다. [파일럿 총예산·450만 중단 기준](../04-reference/ai.md#개인-키와-파일럿-예산)에 따라 Owner가 시험 전후 대시보드를 확인한다. 합성 질문 1회로 실행하고, 출력된 상태·소요 시간만 증거로 남긴다. 테스트 DB를 쓰므로 실행 전에 `db-test`를 켜고 [온보딩](../01-start/onboarding.md)대로 `TEST_DATABASE_URL`을 지정한다.
 
@@ -83,3 +91,7 @@ API 탐색은 FastAPI가 제공하는 Swagger UI를 기본으로 하고 Postman�
 ## 공개 스키마 위치와 호환성
 
 Pydantic 공개 입력·출력은 `app/schemas/auth.py`(인증), `chat.py`(대화·작업·한도·구독), `errors.py`(공통 오류)에서 정의한다. 신규 앱 코드는 `app.schemas.chat`을 import한다. 이전 `app.api.schemas`는 기존 import 소비자를 위한 명시적 재수출만 하며 모델을 다시 정의하지 않는다. 오류 필드는 `errors.py`에 한 번 정의하고 실제 응답 검증은 엄격한 `ErrorResponse`를 쓴다. 과거 채팅 OpenAPI의 필수 fields·추가 필드 허용 및 `ErrorBody`/qualified ErrorDetail 참조는 같은 필드에서 파생한 호환 뷰로 보존한다. 이 뷰를 새 실행 시 검증 모델로 사용하지 않는다. 스키마 위치 정리만으로 payload·검증 규칙·공개 OpenAPI 이름을 변경하지 않는다.
+
+## 변경 이력
+
+- **Rev 1 · 2026-12-12 (KST)** — 회원 화면의 SSE 연결과 저장 이력 복구, 11월 28일 Codyssey 파일럿에서 확인한 범위를 기록했다.
