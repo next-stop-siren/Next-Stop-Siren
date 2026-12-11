@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useReducer, useState } from 'react'
 import { activeRetryFor, formatExpiresIn, retryBlockReason } from './chatRetryRules'
 import type { ChatJobEnvelope, ChatLimits } from './chatQueueTypes'
 import type { ChatJobCommands } from './useChatJobCommands'
@@ -9,8 +9,11 @@ type ChatJobActionsProps = {
   /** 같은 질문의 다른 시도(재시도)를 찾기 위한 전체 작업 */
   jobs: Record<string, ChatJobEnvelope>
   limits: ChatLimits | null
-  /** 서버 시각에 맞춘 지금 시각(ms). 남은 초를 계산하는 데 쓴다. 호출한 쪽이 시간이 흐르면 다시 그려야 한다. */
-  nowMs: number
+  /**
+   * 서버 시각에 맞춘 지금 시각(ms)을 돌려준다. 남은 초를 계산하는 데 쓴다.
+   * 남은 시간을 보여 주는 동안에는 이 컴포넌트가 스스로 1초마다 다시 그리므로, 호출한 쪽이 시간에 맞춰 다시 그릴 필요가 없다.
+   */
+  now: () => number
   commands: ChatJobCommands
 }
 
@@ -19,10 +22,12 @@ type ChatJobActionsProps = {
  * 새 동작은 서버의 `allowed_actions`를 따르고, 접수를 확인하지 못한 재시도는 보관한 같은 키로 확인할 수 있다.
  * 버튼을 눌러도 화면은 바로 바뀌지 않는다. 서버가 보내는 job 이벤트로 바뀐다.
  */
-function ChatJobActions({ envelope, jobs, limits, nowMs, commands }: ChatJobActionsProps) {
+function ChatJobActions({ envelope, jobs, limits, now, commands }: ChatJobActionsProps) {
   const { job } = envelope
   const [pending, setPending] = useState<string | null>(null)
   const [error, setError] = useState('')
+  const [, tick] = useReducer((count: number) => count + 1, 0)
+  const nowMs = now()
 
   const actions = job.allowed_actions
   const activeRetry = activeRetryFor(job, jobs)
@@ -30,6 +35,17 @@ function ChatJobActions({ envelope, jobs, limits, nowMs, commands }: ChatJobActi
   const showRetry = actions.includes('retry') || unconfirmedRetry
   // 접수를 확인하지 못한 재시도를 같은 키로 다시 확인하는 일은 한도·간격과 무관하다.
   const retryBlocked = showRetry && !unconfirmedRetry ? retryBlockReason(limits, nowMs) : null
+
+  const waiting = job.state === 'queued' || job.state === 'paused'
+  // 남은 시간(만료까지·재시도 간격)을 보여 주는 동안에만 1초마다 다시 그린다. 화면에서 사라지면 타이머를 지운다.
+  const retryCountdown =
+    showRetry && !unconfirmedRetry && !!limits?.next_attempt_at && Date.parse(limits.next_attempt_at) > nowMs
+  const needsClock = waiting || retryCountdown
+  useEffect(() => {
+    if (!needsClock) return
+    const timer = setInterval(tick, 1000)
+    return () => clearInterval(timer)
+  }, [needsClock])
 
   const run = async (name: string, send: (jobId: string) => Promise<void>) => {
     if (pending) return
@@ -47,7 +63,6 @@ function ChatJobActions({ envelope, jobs, limits, nowMs, commands }: ChatJobActi
   }
 
   const reasonId = `retry-reason-${job.id}`
-  const waiting = job.state === 'queued' || job.state === 'paused'
 
   if (actions.length === 0 && !showRetry && !activeRetry && !waiting && !error) return null
 

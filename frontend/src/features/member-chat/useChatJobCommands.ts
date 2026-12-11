@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef } from 'react'
+import { useEffect, useMemo, useReducer, useRef } from 'react'
 
 export interface ChatJobCommandApi {
   /** 가장 최근 실패 시도를 다시 시도한다. 같은 `retryKey`로 다시 보내면 서버가 기존 결과를 돌려준다. */
@@ -51,7 +51,7 @@ export function useChatJobCommands(
   const retryKeysRef = useRef(new Map<string, string>())
   const inFlightRef = useRef(new Map<string, Promise<void>>())
   // 보관한 재시도 키가 바뀌면 버튼의 비활성 여부를 다시 계산하도록 다시 그린다.
-  const [, keysChanged] = useReducer((count: number) => count + 1, 0)
+  const [keysVersion, keysChanged] = useReducer((count: number) => count + 1, 0)
 
   useEffect(() => {
     // 사용자가 바뀌거나 화면이 사라질 때 이전 사용자의 키와 진행 중 표시를 버린다.
@@ -61,61 +61,65 @@ export function useChatJobCommands(
     }
   }, [userId])
 
-  function once(name: string, jobId: string, send: () => Promise<void>): Promise<void> {
-    const id = `${name}:${jobId}`
-    const running = inFlightRef.current.get(id)
-    if (running) return running
+  // 명령 객체는 보관한 재시도 키가 바뀔 때만 새로 만든다. 그래야 이 객체를 받는 질문·답변이 입력·시계 때문에 다시 그려지지 않고,
+  // 키가 바뀌면 hasUnconfirmedRetry 결과에 맞춰 다시 그려진다. 나머지 값은 ref로 읽어 늘 최신이다.
+  return useMemo((): ChatJobCommands => {
+    function once(name: string, jobId: string, send: () => Promise<void>): Promise<void> {
+      const id = `${name}:${jobId}`
+      const running = inFlightRef.current.get(id)
+      if (running) return running
 
-    const inFlight = inFlightRef.current
+      const inFlight = inFlightRef.current
 
-    const promise = send()
-      .catch((error: unknown) => {
-        // 화면을 최신 서버 상태로 맞추는 일이 실패해도 원래 오류를 가리지 않는다.
-        void Promise.resolve()
-          .then(() => optionsRef.current.onFailure?.(jobId))
-          .catch(() => undefined)
+      const promise = send()
+        .catch((error: unknown) => {
+          // 화면을 최신 서버 상태로 맞추는 일이 실패해도 원래 오류를 가리지 않는다.
+          void Promise.resolve()
+            .then(() => optionsRef.current.onFailure?.(jobId))
+            .catch(() => undefined)
 
-        throw error
-      })
-      .finally(() => {
-        if (inFlight.get(id) === promise) inFlight.delete(id)
-      })
-    inFlight.set(id, promise)
-
-    return promise
-  }
-
-  return {
-    retry: (jobId) =>
-      once('retry', jobId, async () => {
-        const keys = retryKeysRef.current
-        const key = keys.get(jobId) ?? crypto.randomUUID()
-        keys.set(jobId, key)
-
-        try {
-          await apiRef.current.retry(jobId, key)
-        } catch (error) {
-          keysChanged()
           throw error
-        }
+        })
+        .finally(() => {
+          if (inFlight.get(id) === promise) inFlight.delete(id)
+        })
+      inFlight.set(id, promise)
 
-        // 접수가 확인됐다. 이 시도의 키는 더 쓰지 않는다.
-        if (keys.get(jobId) === key) {
-          keys.delete(jobId)
-          keysChanged()
-        }
-      }),
+      return promise
+    }
 
-    hasUnconfirmedRetry: (jobId) => retryKeysRef.current.has(jobId),
+    return {
+      retry: (jobId) =>
+        once('retry', jobId, async () => {
+          const keys = retryKeysRef.current
+          const key = keys.get(jobId) ?? crypto.randomUUID()
+          keys.set(jobId, key)
 
-    skip: (jobId) =>
-      once('skip', jobId, async () => {
-        await apiRef.current.skip(jobId)
-      }),
+          try {
+            await apiRef.current.retry(jobId, key)
+          } catch (error) {
+            keysChanged()
+            throw error
+          }
 
-    cancel: (jobId) =>
-      once('cancel', jobId, async () => {
-        await apiRef.current.cancel(jobId)
-      }),
-  }
+          // 접수가 확인됐다. 이 시도의 키는 더 쓰지 않는다.
+          if (keys.get(jobId) === key) {
+            keys.delete(jobId)
+            keysChanged()
+          }
+        }),
+
+      hasUnconfirmedRetry: (jobId) => retryKeysRef.current.has(jobId),
+
+      skip: (jobId) =>
+        once('skip', jobId, async () => {
+          await apiRef.current.skip(jobId)
+        }),
+
+      cancel: (jobId) =>
+        once('cancel', jobId, async () => {
+          await apiRef.current.cancel(jobId)
+        }),
+    }
+  }, [keysVersion])
 }

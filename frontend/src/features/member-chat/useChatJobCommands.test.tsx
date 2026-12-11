@@ -185,3 +185,21 @@ test('다시 읽기가 실패해도 원래 오류를 가리지 않는다', async
 
   expect(onFailure).toHaveBeenCalledTimes(1)
 })
+
+test('보관한 재시도 키가 바뀌지 않으면 다시 그려도 같은 명령 객체를 돌려준다', async () => {
+  const api = makeApi({
+    retry: vi.fn<ChatJobCommandApi['retry']>().mockRejectedValueOnce(new Error('network')).mockResolvedValue(undefined),
+  })
+  const { result, rerender } = renderHook(() => useChatJobCommands('user-1', makeApi(api)))
+
+  const first = result.current
+  rerender()
+  expect(result.current).toBe(first)
+
+  // 접수를 확인하지 못한 재시도가 생기면 버튼 상태를 다시 계산하도록 새 객체가 된다.
+  await act(async () => {
+    await result.current.retry('7001').catch(() => undefined)
+  })
+  expect(result.current).not.toBe(first)
+  expect(result.current.hasUnconfirmedRetry('7001')).toBe(true)
+})
