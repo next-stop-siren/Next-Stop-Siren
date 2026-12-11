@@ -11,6 +11,9 @@ async function openComposer(page: Page) {
   )
   expect(response.status()).toBe(201)
   await page.goto('/')
+  // 세션이 복원돼 회원 화면이 그려질 때까지 기다린 뒤 메뉴를 연다. 그 전에 열면 비회원 화면의 메뉴가 열리고,
+  // 회원 화면은 새로 그려져 접힌 메뉴로 시작한다(#149). 작은 화면에서 접힌 버튼은 숨겨져 있어 숨김을 포함해 찾는다.
+  await expect(page.getByRole('button', { name: '로그아웃', includeHidden: true })).toBeAttached()
   await openSidebarMenu(page)
   await expect(page.getByRole('button', { name: '로그아웃' })).toBeVisible()
   await chooseMemberChat(page)

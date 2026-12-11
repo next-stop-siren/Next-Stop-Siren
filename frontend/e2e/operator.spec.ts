@@ -131,7 +131,8 @@ for (const viewport of [
     await page.setViewportSize(viewport)
     await session(page, '202')
     await page.goto('/')
-    await expect(page.getByRole('button', { name: '로그아웃' })).toBeVisible()
+    // 작은 화면에서는 로그아웃 버튼이 접힌 ☰ 메뉴 안에 숨겨져 있다(#149). 회원 화면인지만 확인한다.
+    await expect(page.getByRole('button', { name: '로그아웃', includeHidden: true })).toBeAttached()
     await expect(page.locator('aside a[href="/operator"]')).toHaveCount(0)
     await page.goto('/operator')
     await expect(page.getByRole('alert')).toHaveText('운영자 권한이 필요합니다.')
