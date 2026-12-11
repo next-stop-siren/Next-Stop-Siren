@@ -434,14 +434,17 @@ def claim_next(
     session.flush()
     changes.add(job.id)
     question = repository.get_message(session, job.question_message_id)
-    pairs = chat_context.pair_messages(repository.context_before(session, job.conversation_id, job.question_message_id))
-    built = chat_context.build_context(pairs, question.content or "")
+    content = question.content or ""
+    pairs, total_pairs = repository.context_before(
+        session, job.conversation_id, job.question_message_id, character_budget=chat_context.history_budget(content)
+    )
+    built = chat_context.build_context([chat_context.ContextPair(q, a) for q, a in pairs], content)
     # Counts only, never the text, so a left-out pair can be traced without its content.
     logger.info(
         "event=chat_context_built job_id=%s pairs_sent=%s pairs_left_out=%s characters=%s",
         job.id,
         built.pairs_sent,
-        built.pairs_left_out,
+        total_pairs - built.pairs_sent,
         built.characters,
     )
     return Claimed(job.id, job.run_token, answer.id, built.messages), changes

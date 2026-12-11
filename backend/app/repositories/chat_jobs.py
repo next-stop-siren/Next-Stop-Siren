@@ -8,13 +8,12 @@ them never wait for each other in opposite order.
 from collections.abc import Sequence
 from datetime import datetime, timedelta
 
-from sqlalchemy import exists, func, or_, select, update
+from sqlalchemy import Text, exists, func, or_, select, true, type_coerce, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, aliased
 
 from app.models.chat_job import ACTIVE_STATES, WAITING_STATES, ChatJob, ChatQueueMember, ConversationHold
 from app.models.conversation import Conversation, Message
-from app.repositories.conversations import context_order
 
 
 def database_time(session: Session) -> datetime:
@@ -272,27 +271,85 @@ def add_answer(
     return answer
 
 
-def context_before(session: Session, conversation_id: int, question_id: int) -> Sequence[Message]:
-    """The completed question+answer pairs before the question, as Q1·A1·Q2·A2 (#66).
+CONTEXT_LENGTH_BATCH = 16
 
-    The question itself and its own attempts are never included, so the caller adds
-    the question once. A failed or interrupted attempt followed by a completed retry
-    leaves only the completed one, and a question with no completed answer is left
-    out together with its attempts. The rows stay in the history.
-    """
+
+def context_before(
+    session: Session, conversation_id: int, question_id: int, *, character_budget: int
+) -> tuple[list[tuple[str, str]], int]:
+    """Return the newest fitting whole pairs in chronological order and the total eligible count."""
+    question = aliased(Message)
     answer = aliased(Message)
-    answered = select(answer.reply_to_message_id).where(
-        answer.conversation_id == conversation_id, answer.role == "assistant", answer.status == "completed"
+    earlier_questions = (
+        question.conversation_id == conversation_id,
+        question.id < question_id,
+        question.role == "user",
+        question.status == "completed",
     )
-    statement = (
-        select(Message)
-        .where(Message.conversation_id == conversation_id, Message.status == "completed")
-        .where(or_(Message.role == "assistant", Message.id.in_(answered)))
-        .where(or_(Message.role == "user", Message.reply_to_message_id < question_id))
-        .where(or_(Message.role == "assistant", Message.id < question_id))
-        .order_by(*context_order())
+    completed_answers = (
+        answer.conversation_id == conversation_id,
+        answer.reply_to_message_id == question.id,
+        answer.id > question.id,
+        answer.role == "assistant",
+        answer.status == "completed",
     )
-    return session.scalars(statement).all()
+    # Count the eligible pairs without reading any historical text lengths.
+    total = session.scalars(
+        select(func.count()).select_from(question).where(*earlier_questions, exists().where(*completed_answers))
+    ).one()
+    # Each valid pair has two nonempty contents.
+    if not total or character_budget < 2:
+        return [], total
+
+    # Pair order is defined by question ID (#66). In older data with multiple
+    # completed attempts, use the first one that follows its question.
+    first_answer = select(answer.id).where(*completed_answers).order_by(answer.id).limit(1).lateral()
+    pair_ids = (
+        select(question.id.label("question_id"), first_answer.c.id.label("answer_id"))
+        .select_from(question)
+        .join(first_answer, true())
+        .where(*earlier_questions)
+        .order_by(question.id.desc())
+        .limit(CONTEXT_LENGTH_BATCH)
+    )
+    question_body = aliased(Message)
+    answer_body = aliased(Message)
+    selected: dict[int, int] = {}
+    before_id = question_id
+    remaining = character_budget
+    while len(selected) < total and remaining >= 2:
+        page = pair_ids.where(question.id < before_id).subquery()
+        lengths = session.execute(
+            select(
+                page.c.question_id,
+                page.c.answer_id,
+                func.char_length(type_coerce(question_body.content, Text))
+                + func.char_length(type_coerce(answer_body.content, Text)),
+            )
+            .join(question_body, question_body.id == page.c.question_id)
+            .join(answer_body, answer_body.id == page.c.answer_id)
+            .order_by(page.c.question_id.desc())
+        ).all()
+        if not lengths:
+            break
+        for question_id_found, answer_id_found, size in lengths:
+            if size > remaining:
+                remaining = 0
+                break
+            selected[question_id_found] = answer_id_found
+            before_id = question_id_found
+            remaining -= size
+
+    if not selected:
+        return [], total
+    rows = session.execute(
+        select(question_body.content, answer_body.content)
+        .select_from(question_body)
+        .join(answer_body, answer_body.reply_to_message_id == question_body.id)
+        .where(question_body.id.in_(selected), answer_body.id.in_(selected.values()))
+        .order_by(question_body.id)
+    ).all()
+    return [(q, a) for q, a in rows if q is not None and a is not None], total
 
 
 def message_error_code(session: Session, message_id: int) -> str | None:

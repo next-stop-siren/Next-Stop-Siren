@@ -13,11 +13,10 @@ to `MAX_QUESTION_LENGTH`, which leaves room for the system instruction.
 Left-out pairs stay in the database and in the history the screen shows.
 """
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from app.integrations.provider import ContextMessage
-from app.models.conversation import Message
 
 # Approved in the #68 review; see docs/04-reference/ai.md.
 # It must cover the instruction and the API's longest valid question.
@@ -50,36 +49,21 @@ class BuiltContext:
     characters: int
 
 
-def pair_messages(messages: Iterable[Message]) -> list[ContextPair]:
-    """Pair the rows of `chat_jobs.context_before()`, which come as Q1·A1·Q2·A2 (#66).
-
-    The order is taken as it is and never sorted again here. Each completed answer is
-    paired with the question right before it when it answers that question. A row out
-    of that order, such as a question with no answer after it or an answer to another
-    question, is left out rather than guessed at.
-    """
-    pairs: list[ContextPair] = []
-    question: Message | None = None
-    for message in messages:
-        if message.status != "completed" or not message.content:
-            question = None
-        elif message.role == "user":
-            question = message
-        elif question is not None and message.reply_to_message_id == question.id:
-            pairs.append(ContextPair(question.content or "", message.content))
-            question = None
-        else:
-            question = None
-    return pairs
+def history_budget(question: str, *, budget: int | None = None) -> int:
+    if budget is None:
+        budget = CONTEXT_CHAR_BUDGET
+    remaining = budget - len(TRAFFIC_INSTRUCTION.content) - len(question)
+    if remaining < 0:
+        raise ValueError("The system instruction and question exceed the input budget.")
+    return remaining
 
 
 def build_context(pairs: Sequence[ContextPair], question: str, *, budget: int | None = None) -> BuiltContext:
     """Keep the system instruction, most recent fitting whole pairs, and the whole question."""
     if budget is None:
         budget = CONTEXT_CHAR_BUDGET
-    used = len(TRAFFIC_INSTRUCTION.content) + len(question)
-    if used > budget:
-        raise ValueError("The system instruction and question exceed the input budget.")
+    remaining = history_budget(question, budget=budget)
+    used = budget - remaining
     kept = 0
     for pair in reversed(pairs):
         if used + pair.size > budget:
