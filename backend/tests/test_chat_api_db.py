@@ -187,6 +187,131 @@ def test_question_receipt_uses_no_db_after_commit_and_failed_commit_stores_nothi
                 assert inspect.scalar(select(func.count()).select_from(model)) == 1
 
 
+@pytest.mark.parametrize("action", ["cancel", "skip"])
+@pytest.mark.parametrize("fail_before_commit", [False, True])
+def test_queue_action_receipt_is_prepared_before_commit(committed_sessions, monkeypatch, action, fail_before_commit):
+    with committed_sessions() as setup:
+        user_id = save(setup, User(email="action@example.test", password_hash="fake-hash"))
+        conversation_id = save(setup, Conversation(user_id=user_id))
+        if action == "skip":
+            failed = chat_queue.admit_question(setup, LEDGER, user_id, conversation_id, "실패할 질문", "first")
+            assert failed.job is not None
+            failed_id = failed.job.id
+            question_id = failed.job.question_message_id
+            setup.commit()
+            run(setup, user_id, PROVIDER_FAILED)
+        queued = chat_queue.admit_question(setup, LEDGER, user_id, conversation_id, "대기 질문", "queued")
+        assert queued.job is not None
+        queued_id = queued.job.id
+        initial_state = queued.job.state
+        reservation_id = queued.job.reservation_id
+        setup.commit()
+
+    path = (
+        f"/api/chat/jobs/{queued_id}/cancel"
+        if action == "cancel"
+        else f"/api/conversations/{conversation_id}/messages/{question_id}/skip"
+    )
+    order = []
+    request_session = committed_sessions(expire_on_commit=True)
+    engine = request_session.get_bind()
+
+    def before_commit(_session):
+        if fail_before_commit:
+            raise PoolTimeoutError("synthetic action commit failure")
+
+    def checkout(*_args):
+        if "committed" in order:
+            order.append("post-commit checkout")
+            raise PoolTimeoutError("synthetic post-commit pool exhaustion")
+
+    def dependency():
+        with request_session:
+            try:
+                yield request_session
+            finally:
+                request_session.rollback()
+
+    def optional_notification(*_args, **_kwargs):
+        order.append("optional notify")
+        raise PoolTimeoutError("synthetic optional subscriber failure")
+
+    sign_in(user_id)
+    app.dependency_overrides[get_session] = dependency
+    monkeypatch.setattr(ChatEvents, "wake", lambda *_args: order.append("wake"))
+    monkeypatch.setattr(ChatEvents, "notify", optional_notification)
+    event.listen(request_session, "before_commit", before_commit)
+    event.listen(request_session, "after_commit", lambda _session: order.append("committed"))
+    event.listen(engine, "checkout", checkout)
+    try:
+        response = call("POST", path, json={})
+        if not fail_before_commit:
+            order_after_first = order[:]
+            order.clear()
+            repeated = call("POST", path, json={})
+            assert order_after_first == ["committed", "wake", "optional notify"]
+    finally:
+        event.remove(engine, "checkout", checkout)
+        app.dependency_overrides.clear()
+
+    with committed_sessions() as inspect:
+        found = inspect.get(ChatJob, queued_id)
+        reservation = inspect.get(QuotaReservation, reservation_id)
+        if fail_before_commit:
+            assert response.status_code == 503 and order == []
+            assert found.state == initial_state and reservation.state == "reserved"
+            if action == "skip":
+                assert inspect.get(ConversationHold, conversation_id).job_id == failed_id
+                assert inspect.get(ChatJob, failed_id).skipped_at is None
+            return
+        assert response.status_code == 200
+        body = response.json()
+        if action == "cancel":
+            assert found.state == "canceled" and reservation.state == "refunded"
+            assert body["job"]["state"] == "canceled" and body["limits"]["daily"]["reserved"] == 0
+            assert repeated.status_code == 200 and repeated.json() == body
+            assert order == ["committed", "wake"]
+        else:
+            assert found.state == "queued" and reservation.state == "reserved"
+            assert inspect.get(ConversationHold, conversation_id) is None
+            assert inspect.get(ChatJob, failed_id).skipped_at is not None
+            assert body["skipped_message_id"] == str(question_id) and body["limits"]["daily"]["reserved"] == 1
+            assert [(job["id"], job["position"]) for job in body["resumed_jobs"]] == [(str(queued_id), 1)]
+            assert repeated.status_code == 409 and error_of(repeated)["code"] == "skip_not_allowed"
+            assert order == []
+
+
+def test_completed_job_list_skips_message_body_reads_but_detail_keeps_them(session, seeded):
+    jobs = []
+    for index in range(3):
+        result = ask(session, seeded, seeded.a, f"list-{index}")
+        jobs.append(result.json()["job"])
+        run(session, seeded.user_a, Outcome("completed", text=f"모의 답변 {index}"))
+
+    def record(_conn, _cursor, statement, *_args):
+        if statement.lstrip().startswith("SELECT") and "FROM " in statement and "messages" in statement:
+            reads.append(statement)
+
+    reads = []
+    engine = session.get_bind()
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        path = f"/api/chat/jobs?conversation_id={seeded.a}&limit=2"
+        first = call("GET", path).json()
+        second = call("GET", f"{path}&before_id={first['next_cursor']}").json()
+        assert [item["id"] for item in first["items"]] == [jobs[2]["id"], jobs[1]["id"]]
+        assert first["next_cursor"] == jobs[1]["id"] and second["next_cursor"] is None
+        items = first["items"] + second["items"]
+        assert [item["state"] for item in items] == ["completed", "completed", "completed"]
+        assert all(item["error_code"] is None and item["allowed_actions"] == [] for item in items)
+        assert reads == []
+        detail = call("GET", f"/api/chat/jobs/{jobs[2]['id']}").json()
+        assert detail["question"]["content"] == "질문 list-2" and detail["answer"]["content"] == "모의 답변 2"
+        assert len(reads) == 2
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+
+
 def test_admission_reserves_both_periods_and_the_same_key_never_reserves_again_even_at_zero(session, seeded):
     first = call("POST", f"/api/conversations/{seeded.a}/messages", json={"content": "질문", "request_key": "k1"})
     assert first.status_code == 202

@@ -52,29 +52,23 @@ def chat_events(request: Request) -> ChatEvents:
     return events
 
 
-def after_commit(request: Request, session: Session, user_id: int, job_ids: Sequence[int]) -> None:
-    """Announce committed job changes to the member's subscriptions and wake the worker."""
-    events = chat_events(request)
-    events.publish(session, user_id, job_ids)
-    events.wake()
-
-
-def _publish_admission(events: ChatEvents, user_id: int, job_id: int) -> None:
+def _publish_change(events: ChatEvents, user_id: int, job_ids: Sequence[int]) -> None:
     try:
         # Resolve lazily, so a request without subscribers needs no extra connection.
-        events.notify(user_id, [job_id], open_session=lambda: get_session_factory()())
+        events.notify(user_id, job_ids, open_session=lambda: get_session_factory()())
     except Exception as error:
-        logger.error("Chat admission notification failed, job_id=%s, %s", job_id, SafeError.of(error))
+        logger.error("Chat change notification failed, user_id=%s, %s", user_id, SafeError.of(error))
 
 
-def after_admission(request: Request, background_tasks: BackgroundTasks, user_id: int, job_id: int) -> None:
+def after_commit(request: Request, background_tasks: BackgroundTasks, user_id: int, job_ids: Sequence[int]) -> None:
     """Wake promptly after commit and refresh subscribed views after sending the response."""
     events = chat_events(request)
     try:
         events.wake()
     except Exception as error:
-        logger.error("Chat admission wake failed, job_id=%s, %s", job_id, SafeError.of(error))
-    background_tasks.add_task(_publish_admission, events, user_id, job_id)
+        logger.error("Chat change wake failed, user_id=%s, %s", user_id, SafeError.of(error))
+    if job_ids:
+        background_tasks.add_task(_publish_change, events, user_id, job_ids)
 
 
 def current_limits(session: Session, user_id: int) -> LimitsOut:
@@ -121,7 +115,12 @@ def read_job(job_id: Annotated[DecimalId, Path()], user_id: UserId, session: DbS
 
 @router.post("/jobs/{job_id}/cancel", responses={404: {"model": ErrorBody}, 409: {"model": ErrorBody}})
 def cancel_job(
-    job_id: Annotated[DecimalId, Path()], _body: EmptyBody, user_id: UserId, session: DbSession, request: Request
+    job_id: Annotated[DecimalId, Path()],
+    _body: EmptyBody,
+    user_id: UserId,
+    session: DbSession,
+    request: Request,
+    background_tasks: BackgroundTasks,
 ) -> Canceled:
     """Cancel a job that has not started and refund its reservation; a canceled job is returned again as it is."""
     try:
@@ -130,11 +129,11 @@ def cancel_job(
         raise not_found() from None
     except chat_queue.JobNotCancelable:
         raise ApiError("job_not_cancelable") from None
-    session.commit()
-    chat_queue.log_quota(changes)
     (view,) = chat_views.views(session, user_id, [job])
     body = Canceled(job=job_out(view), limits=current_limits(session, user_id))
-    after_commit(request, session, user_id, changes.job_ids)
+    session.commit()
+    chat_queue.log_quota(changes)
+    after_commit(request, background_tasks, user_id, changes.job_ids)
     return body
 
 

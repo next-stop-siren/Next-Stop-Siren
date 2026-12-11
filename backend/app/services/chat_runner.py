@@ -21,6 +21,7 @@ import logging
 import queue
 import threading
 import time
+from bisect import bisect_right
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -259,6 +260,7 @@ class ChatJobWorker:
         self._pool = ThreadPoolExecutor(max_workers=max_members, thread_name_prefix="chat-job")
         self._busy: set[int] = set()
         self._busy_lock = threading.Lock()
+        self._last_dispatched = 0
         self._wake = threading.Event()
         self._stopping = threading.Event()
         self._loop: threading.Thread | None = None
@@ -301,35 +303,43 @@ class ChatJobWorker:
             session.rollback()
         dispatched = []
         with self._busy_lock:
-            for user_id in members:
-                if user_id in self._busy or len(self._busy) >= self._max_members:
+            # The repository returns member IDs in ascending order.
+            pivot = bisect_right(members, self._last_dispatched)
+            for user_id in (*members[pivot:], *members[:pivot]):
+                if len(self._busy) >= self._max_members:
+                    break
+                if user_id in self._busy:
                     continue
                 self._busy.add(user_id)
                 dispatched.append(user_id)
+                self._last_dispatched = user_id
         for user_id in dispatched:
             self._pool.submit(self._drain, user_id)
         return dispatched
 
     def _drain(self, user_id: int) -> None:
+        """Run one job per dispatch so a backlogged member yields its slot to others."""
         notify = None if self._notify is None else partial(self._notify, user_id)
         on_delta = None if self._on_delta is None else partial(self._on_delta, user_id)
+        started = False
         try:
-            while not self._stopping.is_set():
-                if not run_next(
+            if not self._stopping.is_set():
+                started = run_next(
                     self._session_factory,
                     self._provider,
                     self._ledger,
                     user_id,
                     notify=notify,
                     on_delta=on_delta,
-                ):
-                    break
+                )
         except Exception as error:
             # Never the exception text or traceback: a database error carries its SQL and bound values.
             logger.error("Chat job run failed, user_id=%s, %s", user_id, SafeError.of(error))
         finally:
             with self._busy_lock:
                 self._busy.discard(user_id)
+            if started:
+                self.wake()
 
     def _run(self) -> None:
         while not self._stopping.is_set():
