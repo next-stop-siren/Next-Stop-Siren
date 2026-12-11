@@ -197,6 +197,29 @@ test('실패 질문의 메시지 조인도 5,000개 이후까지 읽고 마지�
   expect(threads.at(-1)?.jobs).toEqual([recovered])
 })
 
+test('이력 답변을 질문별 시도 순으로 묶고 현재 대화 작업의 중복 답변을 제외한다', () => {
+  const firstQuestion = makeMessage({ id: '2', role: 'user' })
+  const current = makeEnvelope({
+    job: { id: '7001', question_message_id: '10', answer_message_id: '11' },
+    answer: { id: '11', reply_to_message_id: '10' },
+  })
+  const other = makeEnvelope({ job: { id: '7002', conversation_id: '502', answer_message_id: '4' } })
+  const early = makeMessage({ id: '3', role: 'assistant', reply_to_message_id: '2', attempt_no: null })
+  const late = makeMessage({ id: '4', role: 'assistant', reply_to_message_id: '2', attempt_no: 2 })
+  const tie = makeMessage({ id: '5', role: 'assistant', reply_to_message_id: '2', attempt_no: 2 })
+  const orphan = makeMessage({ id: '6', role: 'assistant', reply_to_message_id: '999' })
+
+  expect(
+    buildThreads('501', [late, orphan, current.answer!, tie, firstQuestion, early], {
+      [current.job.id]: current,
+      [other.job.id]: other,
+    }),
+  ).toEqual([
+    { question: firstQuestion, historyAnswers: [early, late, tie], jobs: [] },
+    { question: current.question, historyAnswers: [], jobs: [current] },
+  ])
+})
+
 test('뒤 페이지를 읽는 중 중단되면 이후 커서를 요청하지 않는다', async () => {
   const controller = new AbortController()
   const fetchSpy = vi

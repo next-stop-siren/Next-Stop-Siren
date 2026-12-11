@@ -163,18 +163,23 @@ export function buildThreads(
     if (envelope.job.answer_message_id) answersWithJob.add(envelope.job.answer_message_id)
   }
 
+  const historyAnswersByQuestion = new Map<string, ApiMessage[]>()
+  for (const message of messages) {
+    const questionId = message.reply_to_message_id
+    if (message.role !== 'assistant' || questionId === null || answersWithJob.has(message.id)) continue
+
+    const answers = historyAnswersByQuestion.get(questionId)
+    if (answers) answers.push(message)
+    else historyAnswersByQuestion.set(questionId, [message])
+  }
+
   return [...questions.values()]
     .sort((a, b) => compareIds(a.id, b.id))
     .map((question) => ({
       question,
-      historyAnswers: messages
-        .filter(
-          (message) =>
-            message.role === 'assistant' &&
-            message.reply_to_message_id === question.id &&
-            !answersWithJob.has(message.id),
-        )
-        .sort((a, b) => (a.attempt_no ?? 0) - (b.attempt_no ?? 0)),
+      historyAnswers: (historyAnswersByQuestion.get(question.id) ?? []).sort(
+        (a, b) => (a.attempt_no ?? 0) - (b.attempt_no ?? 0),
+      ),
       jobs: (jobsByQuestion.get(question.id) ?? []).sort((a, b) => compareIds(a.job.id, b.job.id)),
     }))
 }
