@@ -718,6 +718,75 @@ def test_after_a_restart_waiting_jobs_run_and_a_cut_off_execution_is_interrupted
         assert reader.get(Message, resumed.answer_message_id).content == "모의 답변입니다."
 
 
+def test_the_fifth_member_runs_after_a_slot_frees_before_an_earlier_member_drains(committed_queue_sessions):
+    sessions = committed_queue_sessions
+    ledger = FakeLedger()
+    with sessions() as setup:
+        for label, count in (("a", 5), ("b", 1), ("c", 1), ("d", 1), ("e", 1)):
+            user_id = add_user(setup, f"{label}@fairness.example.test")
+            conversation_id = add_conversation(setup, user_id)
+            for number in range(1, count + 1):
+                ask(setup, ledger, user_id, conversation_id, f"{label}{number}", None)
+        setup.commit()
+
+    start = time.monotonic()
+    unblock = threading.Event()
+    four_started = threading.Event()
+    fifth_started = threading.Event()
+    provider_lock = threading.Lock()
+    starts = []
+    active = set()
+    peak = 0
+
+    class TimedMock:
+        def stream(self, messages, *, timeout_seconds):
+            nonlocal peak
+            key = messages[-1].content.split()[-1]
+            label = key[0]
+            with provider_lock:
+                assert label not in active
+                active.add(label)
+                peak = max(peak, len(active))
+                starts.append((key, round((time.monotonic() - start) * 1000)))
+                if len(active) == 4:
+                    four_started.set()
+                if key == "e1":
+                    fifth_started.set()
+            try:
+                if label in "bcd":
+                    assert unblock.wait(10)
+                else:
+                    assert four_started.wait(10)
+                    time.sleep(0.08)
+                yield "모의 답변"
+            finally:
+                with provider_lock:
+                    active.remove(label)
+
+    worker = chat_runner.ChatJobWorker(sessions, TimedMock(), ledger, max_members=4, poll_seconds=0.02)
+    worker.start()
+    try:
+        assert fifth_started.wait(12)
+        unblock.set()
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline:
+            with sessions() as reader:
+                count = reader.scalar(select(func.count()).select_from(ChatJob).where(ChatJob.state == "completed"))
+            if count == 9:
+                break
+            time.sleep(0.02)
+    finally:
+        unblock.set()
+        worker.stop(timeout=12)
+
+    order = [key for key, _ in starts]
+    print(f"fairness starts_ms={starts} max_active={peak}")
+    assert count == 9
+    assert peak == 4
+    assert [key for key in order if key.startswith("a")] == ["a1", "a2", "a3", "a4", "a5"]
+    assert order.index("e1") < order.index("a2")
+
+
 @pytest.mark.parametrize("crash_stage", ["accepted", "claim", "provider", "before_commit", "after_commit"])
 def test_api_process_restart_recovers_committed_work_at_each_boundary(
     committed_queue_sessions, tmp_path, auth_environment, crash_stage
