@@ -77,10 +77,12 @@ def context():
     }
 
 
-def archive(value=None, extra=None):
+def archive(value=None, extra=None, *, omit_overlay=False):
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w") as bundle:
         for name, source in FILES.items():
+            if omit_overlay and name == "compose.operator.yaml":
+                continue
             bundle.writestr(name, (ROOT / source).read_bytes())
         bundle.writestr("release.json", canonical(value or release()))
         if extra:
@@ -350,6 +352,21 @@ class ProvenanceTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     download_release(github, "111", Path(temporary) / "release")
 
+    def test_legacy_bundle_can_be_read_but_a_declared_overlay_is_required(self):
+        for declares_overlay in (False, True):
+            with self.subTest(declares_overlay=declares_overlay), tempfile.TemporaryDirectory() as temporary:
+                github = GitHubFake()
+                manifest = release()
+                if not declares_overlay:
+                    del manifest["files"]["compose.operator.yaml"]
+                github.zip = archive(manifest, omit_overlay=True)
+                target = Path(temporary) / "release"
+                if declares_overlay:
+                    with self.assertRaisesRegex(ValueError, "artifact_paths"):
+                        download_release(github, "111", target)
+                else:
+                    self.assertEqual(download_release(github, "111", target), manifest)
+
     def test_first_publication_public_gate_and_same_commit_pair(self):
         for visibility in ("public", "private"):
             with self.subTest(visibility=visibility), tempfile.TemporaryDirectory() as temporary:
@@ -556,10 +573,11 @@ class HostTests(unittest.TestCase):
             runtime=self.runtime,
             gates_path=self.gates,
             functional=self.functional,
-            fetch=lambda sha: (ROOT / "deploy/compose.yaml").read_bytes(),
+            fetch=lambda sha, name: (ROOT / FILES[name]).read_bytes(),
             runner=self.runner,
             check_trusted=lambda *args, **kwargs: None,
             identity_check=lambda *args: True,
+            mount_check=lambda *args: True,
         )
         options.update(changes)
         return host.deploy(self.data, **options)
@@ -570,6 +588,8 @@ class HostTests(unittest.TestCase):
         self.assertEqual([call[-1] for call in ups], ["db", "backend", "nginx"])
         self.assertIn("--no-recreate", ups[0])
         self.assertIn("--force-recreate", ups[2])
+        self.assertNotIn("--force-recreate", ups[1])
+        self.assertFalse(any(str(arg).endswith("compose.operator.yaml") for call in self.calls for arg in call))
         self.assertFalse((self.root / "inflight.json").exists())
         self.calls.clear()
         self.assertEqual(self.deploy(), "already_applied_checked")
@@ -579,6 +599,88 @@ class HostTests(unittest.TestCase):
         self.calls.clear()
         self.assertEqual(self.deploy(identity_check=lambda *args: next(states)), "applied_checked")
         self.assertTrue(any("up" in call for call in self.calls))
+
+    def enable_operator_export(self, name):
+        directory = (self.base / name).resolve()
+        directory.mkdir()
+        self.runtime.write_text(f"OPS_STATUS_DIRECTORY={directory}\n")
+        return str(directory)
+
+    def test_overlay_forces_recreation_only_when_selection_or_bytes_change(self):
+        source = self.enable_operator_export("operator-a")
+        expected = unittest.mock.Mock(return_value=True)
+        self.assertEqual(self.deploy(mount_check=expected), "applied_checked")
+        backend = next(call for call in self.calls if "up" in call and call[-1] == "backend")
+        overlay_path = Path(backend[backend.index("--file", backend.index("--file") + 1) + 1])
+        self.assertEqual(backend[1], "OPS_STATUS_DIRECTORY=" + source)
+        self.assertEqual(overlay_path.read_bytes(), (ROOT / "deploy/compose.operator.yaml").read_bytes())
+        self.assertIn("--force-recreate", backend)
+        expected.assert_called_once_with(backend[: backend.index("up")], source)
+        self.calls.clear()
+        self.assertEqual(self.deploy(), "already_applied_checked")
+        self.assertEqual(len(self.calls), 1)
+
+        self.enable_operator_export("operator-b")
+        self.calls.clear()
+        self.assertEqual(self.deploy(), "applied_checked")
+        self.assertTrue(any("--force-recreate" in call and call[-1] == "backend" for call in self.calls))
+
+        overlay = overlay_path.read_bytes() + b"\n# offline overlay revision\n"
+        self.data["release"]["files"]["compose.operator.yaml"] = digest(overlay)
+        self.calls.clear()
+
+        def fetch(sha, name):
+            return overlay if name == "compose.operator.yaml" else (ROOT / FILES[name]).read_bytes()
+
+        self.assertEqual(self.deploy(fetch=fetch), "applied_checked")
+        self.assertTrue(any("--force-recreate" in call and call[-1] == "backend" for call in self.calls))
+
+        self.runtime.write_text("OPS_STATUS_DIRECTORY=\n")
+        self.calls.clear()
+        self.assertEqual(self.deploy(), "applied_checked")
+        self.assertTrue(any("--force-recreate" in call and call[-1] == "backend" for call in self.calls))
+        self.assertFalse(any(str(arg).endswith("compose.operator.yaml") for call in self.calls for arg in call))
+
+    def test_invalid_or_missing_running_mount_cannot_verify_release(self):
+        self.enable_operator_export("operator")
+
+        def fetch(sha, name):
+            return b"tampered" if name == "compose.operator.yaml" else (ROOT / FILES[name]).read_bytes()
+
+        with self.assertRaisesRegex(ValueError, "operator_compose_source_hash"):
+            self.deploy(fetch=fetch)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.deploy(), "applied_checked")
+        self.calls.clear()
+        with self.assertRaisesRegex(ValueError, "running_operator_mount_mismatch"):
+            self.deploy(mount_check=lambda *args: False)
+        self.assertTrue(any("--force-recreate" in call and call[-1] == "backend" for call in self.calls))
+        self.assertTrue((self.root / "inflight.json").exists())
+
+    def test_enabled_overlay_requires_a_new_bundle_that_pins_it(self):
+        self.enable_operator_export("operator")
+        del self.data["release"]["files"]["compose.operator.yaml"]
+        with self.assertRaisesRegex(ValueError, "operator_compose_not_pinned"):
+            self.deploy()
+        self.assertEqual(self.calls, [])
+
+    def test_operator_mount_requires_expected_read_only_bind(self):
+        for requested, observed, expected in (
+            (None, "", True),
+            ("/operator", "", False),
+            ("/operator", '{"Type":"bind","Source":"/operator","RW":false}', True),
+            ("/operator", '{"Type":"bind","Source":"/operator","RW":true}', False),
+            ("/operator", '{"Type":"bind","Source":"/different","RW":false}', False),
+            (None, '{"Type":"bind","Source":"/operator","RW":false}', False),
+        ):
+            with (
+                self.subTest(requested=requested, observed=observed),
+                patch(
+                    "server_deploy.subprocess.run",
+                    side_effect=[subprocess.CompletedProcess([], 0, value, "") for value in ["a" * 64, observed]],
+                ),
+            ):
+                self.assertIs(host.verify_operator_mount(["docker", "compose"], requested), expected)
 
     def test_failed_rollout_keeps_inflight_and_blocks_retry(self):
         def fail(arguments, *args):
@@ -600,7 +702,7 @@ class HostTests(unittest.TestCase):
         self.assertEqual(self.calls, [])
         self.data["gates_sha256"] = digest(self.gates.read_bytes())
         with self.assertRaises(ValueError):
-            self.deploy(fetch=lambda sha: b"tampered")
+            self.deploy(fetch=lambda *args: b"tampered")
         self.assertEqual(self.calls, [])
 
     def test_container_digest_identity_mismatch(self):

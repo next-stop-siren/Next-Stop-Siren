@@ -55,8 +55,8 @@ Resource:*와 region 조건을 사용한다. SendCommand에 wildcard 또는 gene
 ## artifact와 서버 전달 — S3/새 스택 없음
 
 게시 workflow는 동일 source의 linux/amd64 두 이미지를 만들고 digest로 기록한다. OCI revision/source
-label도 같은 SHA다. public release artifact에는 closed release.json, 정확한 Compose, host helper,
-contract, controlled SSM document만 있다. 환경 파일·DB·백업·비밀값은 artifact/image에 없다.
+label도 같은 SHA다. 새 public release artifact에는 closed release.json, 기본 Compose와 운영자 오버레이, host helper,
+contract, controlled SSM document가 있다. 운영자 오버레이를 포함하지 않은 이전 번들도 검증할 수 있다. 환경 파일·DB·백업·비밀값은 artifact/image에 없다.
 upload-artifact v4의 overwrite:false, run/attempt별 이름을 사용한다.
 
 배포 실행 코드는 workflow의 github.sha로 checkout하고 prepare가 실제 git HEAD=GITHUB_SHA를
@@ -94,9 +94,11 @@ GitHub의 exact SHA URL에서 받아 manifest hash와 대조하므로 rebuild나
 호스트는 flock을 전체 작업 중 유지하고 자식 Docker 명령도 FD를 상속한다. Actions가 poll을
 중단해도 실행 중 remote process의 lock을 지우지 않는다. config/pull/backend --validate-only 뒤
 inflight marker를 기록하고 DB는 --no-recreate, backend, **nginx --force-recreate** 순서로 적용한다.
-nginx를 다시 만들어 backend 교체 후 이전 IP를 계속 쓰는 일을 막는다. 실제 container/image ID와
-Owner 기능검사가 일치해야 current-release를 기록한다. 같은 marker라도 실제 image ID+기능검사를
-다시 통과해야 idempotent 성공이다. active 변경 중 실패·timeout·강제종료면 inflight를 남겨 후속
+nginx를 다시 만들어 backend 교체 뒤 upstream을 다시 연결한다. `OPS_STATUS_DIRECTORY`를 지정하면
+릴리스가 검증한 운영자 오버레이를 사용한다. 오버레이 해시와 소스 경로를 적용 식별자에 포함하고,
+변경·해제 또는 마운트 불일치 시 backend를 강제 재생성한다. 실제 container/image ID, 운영자 마운트,
+Owner 기능검사가 일치하면 current-release를 기록한다. 같은 marker도 세 검사를 거친다.
+active 변경 중 실패·timeout·강제종료면 inflight를 남겨 후속
 실행을 차단한다. Owner가 실제 상태를 확인/조정한 뒤 수동 이전 release를 선택해야 하며,
 앱 rollback·DB 호환/복원은 #75와 조율한다. 자동 rollback/DB restore는 하지 않는다.
 

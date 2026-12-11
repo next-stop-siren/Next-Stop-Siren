@@ -3,16 +3,17 @@
 import argparse
 import fcntl
 import os
-from pathlib import Path
 import signal
 import stat
 import subprocess
 import sys
 import time
 import urllib.request
+from pathlib import Path
 
 from contract import (
     FILES,
+    OPERATOR_COMPOSE,
     REPOSITORY,
     canonical,
     decode_envelope,
@@ -35,13 +36,29 @@ def trusted(path: Path, *, private=False) -> None:
     require(not private or stat.S_IMODE(info.st_mode) & 0o077 == 0, "private_runtime_required")
 
 
-def fetch_compose(sha: str) -> bytes:
-    url = f"https://raw.githubusercontent.com/{REPOSITORY}/{sha}/{FILES['compose.yaml']}"
+def fetch_compose(sha: str, name: str) -> bytes:
+    url = f"https://raw.githubusercontent.com/{REPOSITORY}/{sha}/{FILES[name]}"
     with urllib.request.urlopen(url, timeout=30) as response:
         require(response.url == url, "compose_redirect")
         data = response.read(250_001)
     require(len(data) <= 250_000, "compose_size")
     return data
+
+
+def operator_status_directory(runtime: Path) -> str | None:
+    """Read only the operator export directory from the protected plain dotenv file."""
+    values = []
+    with runtime.open() as source:
+        for line in source:
+            name, separator, value = line.strip().partition("=")
+            if separator and name.strip() == "OPS_STATUS_DIRECTORY":
+                values.append(value)
+    require(len(values) <= 1, "operator_directory_duplicate")
+    if not values or not values[0]:
+        return None
+    path = Path(values[0])
+    require(matches(r"/[a-zA-Z0-9_./-]+", values[0]) and str(path.resolve()) == values[0], "operator_directory_path")
+    return values[0]
 
 
 def atomic(path: Path, value: bytes) -> None:
@@ -104,6 +121,33 @@ def verify_images(command: list[str], release: dict) -> bool:
         return False
 
 
+def verify_operator_mount(command: list[str], directory: str | None) -> bool:
+    """Verify only the backend mount at the operator export destination."""
+    mount_format = '{{range .Mounts}}{{if eq .Destination "/run/nss-operator"}}{{json .}}{{end}}{{end}}'
+    try:
+        result = subprocess.run(
+            command + ["ps", "--all", "--quiet", "backend"], capture_output=True, text=True, timeout=15, check=False
+        )
+        container = result.stdout.strip()
+        if result.returncode or not matches(r"[0-9a-f]{12,64}", container):
+            return False
+        result = subprocess.run(
+            ["docker", "--host", "unix:///var/run/docker.sock", "inspect", "--format", mount_format, container],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        if result.returncode:
+            return False
+        if directory is None:
+            return not result.stdout.strip()
+        mount = read_json(result.stdout)
+        return mount.get("Type") == "bind" and mount.get("Source") == directory and mount.get("RW") is False
+    except (ValueError, subprocess.SubprocessError):
+        return False
+
+
 def deploy(
     data: dict,
     *,
@@ -115,6 +159,7 @@ def deploy(
     runner=run_command,
     check_trusted=trusted,
     identity_check=verify_images,
+    mount_check=verify_operator_mount,
 ) -> str:
     release = validate_release(data["release"])
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -153,8 +198,19 @@ def deploy(
         deadline = time.monotonic() + 900
         identity = {"release_sha256": digest(canonical(release)), "gates_sha256": data["gates_sha256"]}
         current = root / "current-release.json"
-        compose = fetch(release["source_sha"])
+        previous = read_json(current.read_bytes()) if current.exists() else {}
+        compose = fetch(release["source_sha"], "compose.yaml")
         require(digest(compose) == release["files"]["compose.yaml"], "compose_source_hash")
+        operator_directory = operator_status_directory(runtime)
+        overlay = None
+        if operator_directory is not None:
+            require(OPERATOR_COMPOSE in release["files"], "operator_compose_not_pinned")
+            check_trusted(Path(operator_directory))
+            require(Path(operator_directory).is_dir(), "operator_directory_required")
+            overlay = fetch(release["source_sha"], OPERATOR_COMPOSE)
+            overlay_digest = digest(overlay)
+            require(overlay_digest == release["files"][OPERATOR_COMPOSE], "operator_compose_source_hash")
+            identity["operator_overlay_sha256"] = digest(canonical([overlay_digest, operator_directory]))
         directory = root / "releases" / (release["source_sha"] + "-" + identity["release_sha256"][:12])
         directory.mkdir(parents=True, mode=0o700, exist_ok=True)
         check_trusted(directory)
@@ -181,6 +237,11 @@ def deploy(
             "--file",
             str(directory / "compose.yaml"),
         ]
+        if overlay is not None:
+            atomic(directory / OPERATOR_COMPOSE, overlay)
+            # Compose otherwise prefers inherited environment values to --env-file values.
+            command = ["env", f"OPS_STATUS_DIRECTORY={operator_directory}", *command]
+            command += ["--file", str(directory / OPERATOR_COMPOSE)]
         functional_command = [
             str(functional),
             "--source",
@@ -190,7 +251,8 @@ def deploy(
             "--backend",
             release["backend"],
         ]
-        if current.exists() and read_json(current.read_bytes()) == identity and identity_check(command, release):
+        mount_matches = bool(previous) and mount_check(command, operator_directory)
+        if previous == identity and mount_matches and identity_check(command, release):
             runner(functional_command, lock.fileno(), deadline)
             return "already_applied_checked"
         runner(command + ["config", "--quiet"], lock.fileno(), deadline)
@@ -198,9 +260,14 @@ def deploy(
         runner(command + ["run", "--rm", "--no-deps", "backend", "--validate-only"], lock.fileno(), deadline)
         atomic(root / "inflight.json", canonical(identity))  # Retained on failure/death; never blind retry.
         runner(command + ["up", "-d", "--no-recreate", "--wait", "db"], lock.fileno(), deadline)
-        runner(command + ["up", "-d", "--no-deps", "backend"], lock.fileno(), deadline)
+        backend_up = command + ["up", "-d", "--no-deps"]
+        overlay_changed = previous.get("operator_overlay_sha256") != identity.get("operator_overlay_sha256")
+        if overlay_changed or (previous and not mount_matches):
+            backend_up.append("--force-recreate")
+        runner(backend_up + ["backend"], lock.fileno(), deadline)
         runner(command + ["up", "-d", "--no-deps", "--force-recreate", "nginx"], lock.fileno(), deadline)
         require(identity_check(command, release), "running_image_mismatch")
+        require(mount_check(command, operator_directory), "running_operator_mount_mismatch")
         runner(functional_command, lock.fileno(), deadline)
         atomic(current, canonical(identity))
         (root / "inflight.json").unlink()

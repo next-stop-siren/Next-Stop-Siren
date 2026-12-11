@@ -306,7 +306,7 @@ Nginx→backend→disposable PostgreSQL의 **13개 통합 항목**을 통과했�
    - Codyssey 키·고정 URL/model은 worker 시작 때 읽는다. 기존 `GptSettings.from_env()` 형식 검사는 외부 키의 유효성·사용 한도·과금을 확인하지 않는다. 제공자 장애/잘못된 설정에 자동 mock 전환·다른 모델 fallback·자동 유료 재시도를 기대하지 않는다. 진행 중 작업을 끝내거나 승인된 중단 기준을 적용한 뒤 교체하며 결과가 불명확한 질문을 무조건 재전송하지 않는다.
    - `POSTGRES_PASSWORD`/DB URL은 이 앱 키 교체에 섞지 않는다. env만 바꿔도 영속 DB의 role 암호가 바뀌지는 않는다. 실제 DB 자격·role 변경, 스키마·백업·복원은 #75의 별도 승인과 정합성 절차를 따른다.
 3. **주입·형식 확인:** 승인된 전달 경로로 필요한 값만 서버에 보낸다. runtime 파일은 서버 배포 도구가 요구하는 root 소유·그룹/기타 접근 금지(예:0600), 일반 설정/실행 경로는 root 소유·타인 쓰기 금지를 유지한다. 같은 보호 경로의 임시 파일에 준비해 권한·대상·형식을 확인하고 원자적으로 적용한다. env를 shell에서 source하거나 전체 `compose config`/`docker inspect`/환경값을 출력하지 않는다. `validate-release.py`로 파일 권한·문법·경로·digest를, 실제 backend의 `--validate-only`로 production/Auth/Origin/내부 DB/Google 형식을 확인한다. **Codyssey 형식은 별도로 기존 GptSettings 검사**가 필요하고 어느 형식 검사도 실제 Google/AI 성공 확인은 아니다.
-4. **반영·확인:** env_file 수정 후 단순 `restart`나 같은 릴리스의 배포 재실행으로 새 값이 주입됐다고 보지 않는다. `server_deploy.py`의 적용 식별자는 release/gates hash이며 **runtime 내용은 포함하지 않는다**. 같은 릴리스·gate·이미지면 `already_applied_checked`로 끝나 backend를 재생성하지 않고, 기존 키로 readiness가 성공할 수 있다. 따라서 비밀 교체·복구는 Owner가 **backend 강제 재생성 및 Nginx 설정 재적용을 별도로 승인**하고 아래 순서로 수행한다. 배포 기록/gate를 임의 변경해 이 분기를 우회하지 않는다.
+4. **반영·확인**에는 새 backend 컨테이너가 필요하다. `server_deploy.py`의 적용 식별자는 release/gates hash와 운영자 오버레이의 설정에 따라 결정된다. 런타임 비밀 교체만으로 적용 식별자가 바뀌지 않으므로 같은 릴리스를 다시 실행하면 `already_applied_checked`로 끝날 수 있다. 비밀 교체·복구는 Owner가 **backend 강제 재생성 및 Nginx 설정 재적용을 별도로 승인**하고 아래 순서로 수행한다.
    - 자동 배포와 동시 실행하지 않는다. root 운영 셸에서 같은 `/opt/next-stop-siren/deploy.lock`에 비차단 배타 lock을 잡고, `inflight.json`이 없으며 보존된 current-release·release/gates·실행 이미지가 승인 대상과 일치함을 확인한다. lock 실패나 불일치는 중단한다. 아래 `RELEASE_DIR`는 그 검토를 마친 기존 `releases/<source>-<release hash 앞12자리>` 디렉터리이며, 경로만 입력하고 비밀값은 명령 인수에 넣지 않는다. 보호 파일 교체부터 사후 확인까지 같은 lock을 유지한다.
    - 3번의 보호 파일 교체·형식 확인 뒤, 같은 project/Compose/env 파일을 사용해 다음 **backend만** 강제 재생성한다. DB 시작·재생성·볼륨 변경은 하지 않는다. `--no-deps`이므로 DB가 이미 정상 실행 중이어야 한다. 이 명령은 실행 예시이며 이번 문서 작업에서 EC2에 실행하지 않았다.
 
@@ -316,8 +316,12 @@ Nginx→backend→disposable PostgreSQL의 **13개 통합 항목**을 통과했�
      flock -n 9 || exit 1
      test ! -e /opt/next-stop-siren/inflight.json || exit 1
      # 승인 대상/current-release/이미지 대조 및 3번 보호 파일 교체·검사를 먼저 수행
+     # 현재 운영자 오버레이를 사용하면 OPERATOR_STATUS_DIRECTORY에 동일한 검토된 경로를 지정
      compose_current() {
-       docker --host unix:///var/run/docker.sock compose \
+       if [ -n "${OPERATOR_STATUS_DIRECTORY:-}" ]; then
+         set -- --file "$RELEASE_DIR/compose.operator.yaml" "$@"
+       fi
+       OPS_STATUS_DIRECTORY="${OPERATOR_STATUS_DIRECTORY:-}" docker --host unix:///var/run/docker.sock compose \
          --project-name next-stop-siren \
          --env-file /etc/next-stop-siren/production.env \
          --env-file "$RELEASE_DIR/release.env" \
@@ -384,7 +388,7 @@ root exporter만 고정 monitor unit journal을 읽는다. 서비스는 네트�
 
 산출물은 단일 `status.json`(root:10001, 0640), 디렉터리는 0750이며 앱 UID/GID 10001은 읽기만 한다. 임시 파일+fsync+원자적 교체로 쓰므로 개별 파일 대신 **디렉터리**를 bind해야 갱신이 보인다. journal 읽기·투영 실패 때 이전 파일을 보존하며 시간이 지나면 stale로 드러난다. 쓰기 실패는 service 실패로 드러나므로 파일 시각·권한도 확인한다. 성공 시마다 최근 7일/100건으로 덮어쓰며 별도 로그 사본을 축적하지 않는다. producer가 중단되면 마지막 파일은 자동 삭제되지 않으므로 stale 표기와 호스트 보존 정책으로 관리한다. 원본 journal의 보존 정책은 기존 호스트 설정을 따른다.
 
-제한된 backend runtime env에는 `OPS_STATUS_FILE=/run/nss-operator/status.json`을 넣는다. Compose 치환용 배포 env에는 `OPS_STATUS_DIRECTORY=/var/lib/nss-operator`를 넣고, 기존 검토된 명령에 `-f deploy/compose.yaml -f deploy/compose.operator.yaml`을 추가한다. base Compose만으로는 마운트하지 않는다. override는 존재하는 디렉터리를 read-only로 bind하며 자동 host path 생성은 금지한다. GID 10001 매핑과 호스트 directory/file 권한을 먼저 확인한다. 앱은 최대 128 KiB의 일반 파일만 읽고 symlink·다른 소유자·group/world 쓰기 가능·예상 밖 필드를 거부한다. 앱 컨테이너에 `/var/log/journal`, `/run/log/journal`, `/var/lib/nss-ready-alert76`, `/etc/next-stop-siren`, Docker socket을 절대 마운트하지 않는다.
+파일럿 배포 헬퍼에서 운영자 피드를 사용하려면 제한된 runtime env에 `OPS_STATUS_FILE=/run/nss-operator/status.json`과 `OPS_STATUS_DIRECTORY=/var/lib/nss-operator`를 지정한다. 헬퍼는 릴리스 해시로 검증한 `compose.operator.yaml`을 base Compose 뒤에 추가하며, 기존 root 소유 디렉터리를 `/run/nss-operator`에 읽기 전용으로 bind한다. `OPS_STATUS_DIRECTORY`가 비어 있으면 base Compose만 사용한다. 오버레이 적용·변경·해제 시 backend를 재생성하고, 결과 확인에 실제 마운트 상태를 포함한다. 수동 Compose는 배포 env의 같은 경로와 `-f deploy/compose.yaml -f deploy/compose.operator.yaml`을 사용한다. GID 10001 매핑과 호스트 디렉터리·파일 권한을 먼저 확인한다. 앱은 최대 128 KiB의 일반 파일만 읽고 symlink·다른 소유자·group/world 쓰기 가능·예상 밖 필드를 거부한다. 앱 컨테이너에 `/var/log/journal`, `/run/log/journal`, `/var/lib/nss-ready-alert76`, `/etc/next-stop-siren`, Docker socket을 절대 마운트하지 않는다.
 
 중단은 timer를 disable/stop하고 override/env를 제거한 검토된 backend 재생성으로 수행한다. 운영자 ID 해제와 producer 중단은 별개다. 기존 export 파일을 보존할지 제거할지는 운영 보존 정책으로 결정하며 이 변경은 자동 삭제하지 않는다. 이 기능에는 새 유료 서비스·외부 로그 stack·알림 webhook이 없다.
 

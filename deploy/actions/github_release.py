@@ -5,12 +5,22 @@ import os
 import stat
 import urllib.error
 import urllib.request
+import zipfile
 from pathlib import Path
 from urllib.parse import quote, urlsplit
-import zipfile
 
-from contract import CI_WORKFLOW, FILES, OWNER, PUBLISH_WORKFLOW, REPOSITORY, digest, matches, read_json, require
-from contract import validate_directory
+from contract import (
+    CI_WORKFLOW,
+    OWNER,
+    PUBLISH_WORKFLOW,
+    REPOSITORY,
+    digest,
+    matches,
+    read_json,
+    require,
+    valid_release_files,
+    validate_directory,
+)
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -143,7 +153,12 @@ def download_release(client, run_id: str, directory: Path) -> dict:
     directory.mkdir(parents=True, exist_ok=False)
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         names = archive.namelist()
-        require(len(names) == len(set(names)) and set(names) == {"release.json", *FILES}, "artifact_paths")
+        require(
+            len(names) == len(set(names))
+            and "release.json" in names
+            and valid_release_files(set(names) - {"release.json"}),
+            "artifact_paths",
+        )
         for item in archive.infolist():
             require(not stat.S_ISLNK(item.external_attr >> 16) and item.file_size <= 250_000, "artifact_type_size")
             (directory / item.filename).write_bytes(archive.read(item))
