@@ -79,8 +79,12 @@ export interface MemberChat {
   reloadConversation: () => Promise<void>
   events: ChatEventsView
   commands: ChatJobCommands
-  /** 서버 시각에 맞춘 지금 시각(ms). 남은 초·만료 시간 표시에 쓴다. */
-  nowMs: number
+  /**
+   * 서버 시각에 맞춘 지금 시각(ms)을 돌려준다. 남은 초·만료 시간 표시에 쓴다.
+   * 서버 시각을 새로 받을 때만 바뀌어서, 이 값을 받는 화면이 입력할 때마다 다시 그려지지 않는다.
+   * 시간이 흐르는 표시는 그 표시를 그리는 컴포넌트가 스스로 다시 그린다.
+   */
+  now: () => number
   /** 화면을 다 그린 뒤 맨 아래로 스크롤해야 할 때 올라가는 값 */
   scrollRequest: number
 }
@@ -407,8 +411,7 @@ export function useMemberChat(options: MemberChatOptions = {}): MemberChat {
     () => (events.serverTime ? Date.parse(events.serverTime) - Date.now() : 0),
     [events.serverTime],
   )
-  const nowMs = Date.now() + clockOffsetMs
-  const [, setTick] = useState(0)
+  const now = useCallback(() => Date.now() + clockOffsetMs, [clockOffsetMs])
 
   // 응답을 잃은 질문이 실제로는 접수돼 구독·이력에 나타나면 보관한 키와 입력 내용을 정리한다.
   // 그대로 두면 사용자가 문장을 고쳐 새 키로 같은 질문을 한 번 더 보낼 수 있다.
@@ -440,16 +443,6 @@ export function useMemberChat(options: MemberChatOptions = {}): MemberChat {
   const pending = conversationId ? pendingRequestsRef.current.get(conversationId) : undefined
   const resending = !!pending && pending.content === question
   const blockReason = resending ? null : questionBlockReason(events.limits)
-
-  // 남은 초나 만료까지의 시간을 보여 주는 동안에만 1초마다 다시 그린다. 화면을 떠나면 타이머를 지운다.
-  const needsClock =
-    (!!events.limits?.next_attempt_at && Date.parse(events.limits.next_attempt_at) > nowMs) ||
-    threads.some((thread) => thread.jobs.some(({ job }) => job.state === 'queued' || job.state === 'paused'))
-  useEffect(() => {
-    if (!needsClock) return
-    const timer = setInterval(() => setTick((count) => count + 1), 1000)
-    return () => clearInterval(timer)
-  }, [needsClock])
 
   const questionLength = countCodePoints(question)
   const questionTooLong = questionLength > QUESTION_MAX_CODE_POINTS
@@ -653,7 +646,7 @@ export function useMemberChat(options: MemberChatOptions = {}): MemberChat {
     reloadConversation,
     events,
     commands,
-    nowMs,
+    now,
     scrollRequest,
   }
 }

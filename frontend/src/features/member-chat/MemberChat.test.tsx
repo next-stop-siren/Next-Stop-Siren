@@ -19,6 +19,18 @@ const auth = vi.hoisted(() => ({
 
 vi.mock('../auth/AuthContext', () => ({ useAuth: () => auth.value }))
 
+// 질문·답변 한 쌍이 다시 그려졌는지 세려고 그 안의 답변 표시가 그려진 횟수를 센다. 표시 자체는 원래 컴포넌트를 쓴다.
+const answerRenders = vi.hoisted(() => ({ count: 0 }))
+vi.mock('./ChatAnswerView', async (importOriginal) => {
+  const { default: Original } = await importOriginal<typeof import('./ChatAnswerView')>()
+  return {
+    default: (props: Parameters<typeof Original>[0]) => {
+      answerRenders.count += 1
+      return Original(props)
+    },
+  }
+})
+
 type Handler = (url: string, init?: RequestInit) => Response | undefined | Promise<Response | undefined>
 
 beforeEach(() => {
@@ -1649,4 +1661,52 @@ test('전송으로 입력값이 비워진 뒤에도 placeholder가 그대로여�
   await waitFor(() => expect(textarea().value).toBe(''))
 
   expect(textarea().placeholder).toBe(COMPOSER_NOTICE_TEXT)
+})
+
+// --- 다시 그리기(#149) ---
+// 질문을 입력하거나 남은 시간이 흘러도 기존 질문·답변 쌍은 다시 그리지 않는다.
+
+test('질문을 입력해도 기존 질문·답변을 다시 그리지 않는다', async () => {
+  const { history, failed, paused } = failedConversation()
+  mockApi((url) => {
+    if (url === '/api/conversations?limit=20') return json(200, page([conversation('501')]))
+    if (url === '/api/conversations/501/messages?limit=100') return json(200, page(history))
+    if (url === '/api/chat/jobs?conversation_id=501&limit=100') return json(200, jobPage([paused, failed]))
+    return undefined
+  })
+
+  await renderChat()
+  expect(await screen.findByRole('button', { name: '재시도' })).toBeTruthy()
+  await settle()
+
+  const before = answerRenders.count
+  fireEvent.change(textarea(), { target: { value: '새' } })
+  fireEvent.change(textarea(), { target: { value: '새 질' } })
+  fireEvent.change(textarea(), { target: { value: '새 질문' } })
+
+  expect(textarea().value).toBe('새 질문')
+  expect(answerRenders.count - before).toBe(0)
+})
+
+test('대기 중 남은 시간이 흘러도 기존 질문·답변을 다시 그리지 않고 남은 시간만 바꾼다', async () => {
+  const { history, failed, paused } = failedConversation()
+  mockApi((url) => {
+    if (url === '/api/conversations?limit=20') return json(200, page([conversation('501')]))
+    if (url === '/api/conversations/501/messages?limit=100') return json(200, page(history))
+    if (url === '/api/chat/jobs?conversation_id=501&limit=100') return json(200, jobPage([paused, failed]))
+    return undefined
+  })
+
+  const { events } = await renderChat()
+  expect(await screen.findByRole('button', { name: '재시도' })).toBeTruthy()
+  // 남은 시간은 서버 시각 기준이다. 서버 시각을 받아야 만료(03:05) 전 5분부터 센다.
+  events.last.emit(snapshot([makeEnvelope({ job: paused, question: history[2] })]))
+  await settle()
+
+  const before = answerRenders.count
+  const remaining = () => screen.getByText(/^만료까지 /).textContent
+  const first = remaining()
+  await waitFor(() => expect(remaining()).not.toBe(first), { timeout: 2500 })
+
+  expect(answerRenders.count - before).toBe(0)
 })

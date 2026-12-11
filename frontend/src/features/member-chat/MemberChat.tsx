@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef } from 'react'
 import ChatAnswerView from './ChatAnswerView'
 import ChatJobActions from './ChatJobActions'
-import { selectAnswerView, type AnswerView } from './chatEventsReducer'
+import { selectAnswerView, type AnswerView, type ChatEventsState } from './chatEventsReducer'
 import { connectionLabels, jobStateLabels } from './chatJobLabels'
 import type { ChatJobEnvelope } from './chatQueueTypes'
 import type { ApiMessage } from './memberChatApiTypes'
+import type { ChatJobCommands } from './useChatJobCommands'
 import { QUESTION_MAX_CODE_POINTS, type ChatThread, type MemberChat as MemberChatState } from './useMemberChat'
 import styles from './MemberChat.module.css'
 
@@ -34,7 +35,18 @@ function attemptLabel({ job }: ChatJobEnvelope): string {
   return parts.join(' · ')
 }
 
-function Thread({ thread, chat }: { thread: ChatThread; chat: MemberChatState }) {
+type ThreadProps = {
+  thread: ChatThread
+  events: ChatEventsState
+  commands: ChatJobCommands
+  now: () => number
+}
+
+/**
+ * 질문·답변 한 쌍. 입력창 값처럼 이 쌍과 무관한 값이 바뀔 때 다시 그리지 않도록 필요한 값만 받는다.
+ * 남은 시간 표시는 ChatJobActions가 스스로 갱신한다.
+ */
+const Thread = memo(function Thread({ thread, events, commands, now }: ThreadProps) {
   const { question, historyAnswers, jobs } = thread
 
   return (
@@ -58,13 +70,13 @@ function Thread({ thread, chat }: { thread: ChatThread; chat: MemberChatState })
           return (
             <div key={envelope.job.id} className={styles.attempt} data-job-id={envelope.job.id}>
               {label && <p className={styles.attemptLabel}>{label}</p>}
-              <ChatAnswerView view={selectAnswerView(chat.events, envelope.job.id)} />
+              <ChatAnswerView view={selectAnswerView(events, envelope.job.id)} />
               <ChatJobActions
                 envelope={envelope}
-                jobs={chat.events.jobs}
-                limits={chat.events.limits}
-                nowMs={chat.nowMs}
-                commands={chat.commands}
+                jobs={events.jobs}
+                limits={events.limits}
+                now={now}
+                commands={commands}
               />
             </div>
           )
@@ -78,7 +90,7 @@ function Thread({ thread, chat }: { thread: ChatThread; chat: MemberChatState })
       </article>
     </div>
   )
-}
+})
 
 /**
  * 입력창 안내(#68). textarea의 placeholder로 둔다. 브라우저가 입력값이 빈 문자열일 때만 보여 주고,
@@ -174,7 +186,7 @@ function MemberChat({ chat }: MemberChatProps) {
         )}
 
         {chat.threads.map((thread) => (
-          <Thread key={thread.question.id} thread={thread} chat={chat} />
+          <Thread key={thread.question.id} thread={thread} events={events} commands={chat.commands} now={chat.now} />
         ))}
 
         <div ref={bottomRef} />

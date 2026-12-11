@@ -103,7 +103,8 @@ function MockStreamingPanel({ reconnectDelayMs }: MockStreamingPanelProps) {
     groups.set(key, [...(groups.get(key) ?? []), envelope])
   }
 
-  const nowMs = Date.parse(server.serverTime())
+  // 목업 서버의 시각은 조작할 때만 흐른다. 남은 시간도 그 시각으로 센다.
+  const now = () => Date.parse(server.serverTime())
 
   return (
     <section className={styles.panel} aria-label="스트리밍 임시 출력 확인">
@@ -183,7 +184,7 @@ function MockStreamingPanel({ reconnectDelayMs }: MockStreamingPanelProps) {
                       envelope={state.jobs[job.id] as ChatJobEnvelope}
                       jobs={state.jobs}
                       limits={state.limits}
-                      nowMs={nowMs}
+                      now={now}
                       commands={commands}
                     />
 

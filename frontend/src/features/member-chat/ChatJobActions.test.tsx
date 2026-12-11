@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import ChatJobActions from './ChatJobActions'
 import { makeEnvelope, makeLimits } from './chatQueueBuilders'
 import type { ChatJobAction, ChatJobEnvelope, ChatLimits } from './chatQueueTypes'
@@ -8,6 +8,7 @@ import type { ChatJobCommands } from './useChatJobCommands'
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
 })
 
 const NOW = Date.parse('2026-10-20T03:00:00Z')
@@ -35,19 +36,25 @@ function renderActions(
     jobs,
     limits = makeLimits(),
     commands = makeCommands(),
-  }: { jobs?: Record<string, ChatJobEnvelope>; limits?: ChatLimits | null; commands?: ChatJobCommands } = {},
+    now = () => NOW,
+  }: {
+    jobs?: Record<string, ChatJobEnvelope>
+    limits?: ChatLimits | null
+    commands?: ChatJobCommands
+    now?: () => number
+  } = {},
 ) {
-  render(
+  const view = render(
     <ChatJobActions
       envelope={envelope}
       jobs={jobs ?? { [envelope.job.id]: envelope }}
       limits={limits}
-      nowMs={NOW}
+      now={now}
       commands={commands}
     />,
   )
 
-  return commands
+  return Object.assign(commands, { unmount: view.unmount })
 }
 
 test('서버가 허용한 동작만 버튼으로 보인다', () => {
@@ -72,7 +79,7 @@ test('허용된 동작이 없으면 아무것도 그리지 않는다', () => {
       envelope={envelope}
       jobs={{ [envelope.job.id]: envelope }}
       limits={makeLimits()}
-      nowMs={NOW}
+      now={() => NOW}
       commands={makeCommands()}
     />,
   )
@@ -254,4 +261,73 @@ test('접수를 확인하지 못한 재시도는 서버가 새 재시도 동작�
   fireEvent.click(retry)
   await waitFor(() => expect(commands.retry).toHaveBeenCalledWith('7001'))
   expect(screen.queryByRole('button', { name: '건너뛰기' })).toBeNull()
+})
+
+// --- 남은 시간 갱신(#149) ---
+// 남은 시간은 이 컴포넌트가 스스로 1초마다 다시 센다. 보여 줄 남은 시간이 없으면 타이머를 두지 않는다.
+
+function useFakeClock() {
+  vi.useFakeTimers()
+  vi.setSystemTime(NOW)
+}
+
+async function tick(ms: number) {
+  await act(async () => {
+    vi.advanceTimersByTime(ms)
+  })
+}
+
+test('대기 작업의 만료까지 남은 시간은 1초마다 줄어든다', async () => {
+  useFakeClock()
+  const envelope = makeEnvelope({
+    job: {
+      id: '7001',
+      state: 'queued',
+      allowed_actions: ['cancel'],
+      expires_at: new Date(NOW + 5 * 60_000).toISOString(),
+    },
+  })
+
+  renderActions(envelope, { now: () => Date.now() })
+  expect(screen.getByText('만료까지 5분 0초')).toBeTruthy()
+
+  await tick(1000)
+  expect(screen.getByText('만료까지 4분 59초')).toBeTruthy()
+})
+
+test('재시도 대기 시간은 1초마다 줄고, 끝나면 버튼이 풀리며 타이머도 멈춘다', async () => {
+  useFakeClock()
+  const limits = makeLimits({ next_attempt_at: new Date(NOW + 2_000).toISOString() })
+
+  renderActions(failed(['retry', 'skip']), { limits, now: () => Date.now() })
+  expect(screen.getByText('2초 뒤에 보낼 수 있습니다')).toBeTruthy()
+
+  await tick(1000)
+  expect(screen.getByText('1초 뒤에 보낼 수 있습니다')).toBeTruthy()
+
+  await tick(1000)
+  expect(screen.queryByText(/초 뒤에 보낼 수 있습니다/)).toBeNull()
+  expect((screen.getByRole('button', { name: '재시도' }) as HTMLButtonElement).disabled).toBe(false)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+test('남은 시간을 보여 주지 않는 작업은 1초 타이머를 두지 않는다', () => {
+  useFakeClock()
+
+  renderActions(failed(['retry', 'skip']), { now: () => Date.now() })
+
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+test('화면에서 사라지면 1초 타이머를 지운다', () => {
+  useFakeClock()
+  const envelope = makeEnvelope({
+    job: { id: '7001', state: 'queued', allowed_actions: [], expires_at: new Date(NOW + 60_000).toISOString() },
+  })
+
+  const { unmount } = renderActions(envelope, { now: () => Date.now() })
+  expect(vi.getTimerCount()).toBe(1)
+
+  unmount()
+  expect(vi.getTimerCount()).toBe(0)
 })

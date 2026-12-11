@@ -231,6 +231,8 @@ test('모바일에서 재전송과 이메일 변경을 키보드로 구분하고
   })
   await page.route('**/api/auth/csrf', (route) => route.fulfill({ status: 401, json: {} }))
   await page.goto('/')
+  // 작은 화면에서는 로그인 버튼이 ☰ 메뉴 안에 접혀 있다(#149).
+  await page.getByRole('button', { name: '메뉴' }).click()
   await page.getByRole('button', { name: '로그인', exact: true }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('button', { name: '회원가입' }).click()

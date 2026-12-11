@@ -1,5 +1,5 @@
 import { expect, type Page, test } from '@playwright/test'
-import { chooseMemberChat } from './member-home.helpers'
+import { chooseMemberChat, openSidebarMenu } from './member-home.helpers'
 import { signupWithMail } from './signup-mail.helpers'
 
 async function openComposer(page: Page) {
@@ -11,6 +11,10 @@ async function openComposer(page: Page) {
   )
   expect(response.status()).toBe(201)
   await page.goto('/')
+  // 세션이 복원돼 회원 화면이 그려질 때까지 기다린 뒤 메뉴를 연다. 그 전에 열면 비회원 화면의 메뉴가 열리고,
+  // 회원 화면은 새로 그려져 접힌 메뉴로 시작한다(#149). 작은 화면에서 접힌 버튼은 숨겨져 있어 숨김을 포함해 찾는다.
+  await expect(page.getByRole('button', { name: '로그아웃', includeHidden: true })).toBeAttached()
+  await openSidebarMenu(page)
   await expect(page.getByRole('button', { name: '로그아웃' })).toBeVisible()
   await chooseMemberChat(page)
   await expect(page.getByRole('status', { name: '실시간 연결 상태' })).toHaveText('실시간 연결됨')
@@ -53,6 +57,9 @@ test.describe('터치 입력', () => {
 
   test('모바일 Enter는 줄바꿈하고 전송 버튼으로 질문을 보낸다', async ({ page }) => {
     const { input, posts } = await openComposer(page)
+    // 대화를 고르면 메뉴가 닫혀 채팅 영역을 가리지 않는다(#149).
+    await expect(page.getByRole('button', { name: '메뉴' })).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.getByRole('button', { name: '로그아웃' })).toBeHidden()
     await input.fill('횡단보도')
     await input.press('Enter')
     await expect(input).toBeFocused()
