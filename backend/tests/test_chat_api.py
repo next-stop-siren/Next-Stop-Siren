@@ -337,6 +337,7 @@ def test_a_quota_refusal_needs_a_positive_wait(code):
 
 
 def test_skip_returns_the_resumed_jobs_without_the_skipped_one(api, monkeypatch):
+    monkeypatch.setattr(ChatEvents, "notify", lambda _self, _user_id, ids, **_kwargs: api.published.append(ids))
     failed = job(7002, state="failed", question_message_id=9003, answer_message_id=9004)
     resumed = job(7003, state="queued")
     monkeypatch.setattr(chat_queue, "skip", lambda *_args: chat_queue.Changes([7002, 7003]))

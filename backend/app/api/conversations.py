@@ -13,7 +13,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Path, Query, Request, R
 from sqlalchemy.orm import Session
 
 from app.api.auth import current_user_id
-from app.api.chat import LEDGER, after_admission, after_commit, current_limits, quota_refusal
+from app.api.chat import LEDGER, after_commit, current_limits, quota_refusal
 from app.api.chat_payloads import job_out, message_out
 from app.api.errors import ApiError, ApiErrorCode, not_found
 from app.schemas.chat import (
@@ -164,7 +164,7 @@ def commit_admission(
             job_id,
             reservation_id,
         )
-        after_admission(request, background_tasks, user_id, job_id)
+        after_commit(request, background_tasks, user_id, [job_id])
     return result
 
 
@@ -232,13 +232,13 @@ def skip_question(
     user_id: UserId,
     session: DbSession,
     request: Request,
+    background_tasks: BackgroundTasks,
 ) -> Skipped:
     """Leave the failed question as it is and queue the questions paused behind it; uses no quota."""
     try:
         changes = chat_queue.skip(session, user_id, conversation_id, message_id)
     except REFUSALS as error:
         raise refusal(error) from None
-    session.commit()
     changed = job_repository.owned_jobs(session, user_id, changes.job_ids)
     resumed = [job for job in changed if job.question_message_id != message_id]
     body = Skipped(
@@ -246,5 +246,6 @@ def skip_question(
         resumed_jobs=[job_out(view) for view in chat_views.views(session, user_id, resumed)],
         limits=current_limits(session, user_id),
     )
-    after_commit(request, session, user_id, changes.job_ids)
+    session.commit()
+    after_commit(request, background_tasks, user_id, changes.job_ids)
     return body
