@@ -295,6 +295,10 @@ def context_before(session: Session, conversation_id: int, question_id: int) -> 
     return session.scalars(statement).all()
 
 
+def message_error_code(session: Session, message_id: int) -> str | None:
+    return session.scalar(select(Message.error_code).where(Message.id == message_id))
+
+
 def get_message(session: Session, message_id: int) -> Message:
     return session.scalars(
         select(Message).where(Message.id == message_id).execution_options(populate_existing=True)

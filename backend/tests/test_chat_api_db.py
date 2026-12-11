@@ -281,6 +281,37 @@ def test_queue_action_receipt_is_prepared_before_commit(committed_sessions, monk
             assert order == []
 
 
+def test_completed_job_list_skips_message_body_reads_but_detail_keeps_them(session, seeded):
+    jobs = []
+    for index in range(3):
+        result = ask(session, seeded, seeded.a, f"list-{index}")
+        jobs.append(result.json()["job"])
+        run(session, seeded.user_a, Outcome("completed", text=f"모의 답변 {index}"))
+
+    def record(_conn, _cursor, statement, *_args):
+        if statement.lstrip().startswith("SELECT") and "FROM " in statement and "messages" in statement:
+            reads.append(statement)
+
+    reads = []
+    engine = session.get_bind()
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        path = f"/api/chat/jobs?conversation_id={seeded.a}&limit=2"
+        first = call("GET", path).json()
+        second = call("GET", f"{path}&before_id={first['next_cursor']}").json()
+        assert [item["id"] for item in first["items"]] == [jobs[2]["id"], jobs[1]["id"]]
+        assert first["next_cursor"] == jobs[1]["id"] and second["next_cursor"] is None
+        items = first["items"] + second["items"]
+        assert [item["state"] for item in items] == ["completed", "completed", "completed"]
+        assert all(item["error_code"] is None and item["allowed_actions"] == [] for item in items)
+        assert reads == []
+        detail = call("GET", f"/api/chat/jobs/{jobs[2]['id']}").json()
+        assert detail["question"]["content"] == "질문 list-2" and detail["answer"]["content"] == "모의 답변 2"
+        assert len(reads) == 2
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+
+
 def test_admission_reserves_both_periods_and_the_same_key_never_reserves_again_even_at_zero(session, seeded):
     first = call("POST", f"/api/conversations/{seeded.a}/messages", json={"content": "질문", "request_key": "k1"})
     assert first.status_code == 202

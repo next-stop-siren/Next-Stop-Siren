@@ -99,9 +99,12 @@ def _answer(session: Session, job: ChatJob) -> Message | None:
 
 
 def view(session: Session, job: ChatJob, order: dict[int, int], answer: Message | None = None) -> JobView:
-    if answer is None:
-        answer = _answer(session, job)
-    error_code = answer.error_code if answer is not None and job.state in ("failed", "interrupted") else None
+    error_code = None
+    if job.state in ("failed", "interrupted"):
+        if answer is None and job.answer_message_id is not None:
+            error_code = repository.message_error_code(session, job.answer_message_id)
+        elif answer is not None:
+            error_code = answer.error_code
     position = order.get(job.id) if job.state == "queued" else None
     return JobView(job, position, allowed_actions(session, job), error_code)
 
