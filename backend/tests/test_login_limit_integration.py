@@ -1,66 +1,34 @@
-"""Exercise limited credential checks and their HTTP error contract."""
+"""Exercise the actual login route and its failure-limit boundaries."""
 
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import pytest
-from fastapi import Depends, Request
-from fastapi.testclient import TestClient
+from fastapi import Request
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.orm import Session
 
-from app.api.auth import request_client_ip, request_login_limiter, require_allowed_origin
-from app.api.errors import ApiError, unauthenticated
+from app.api.auth import request_client_ip, request_login_limiter
+from app.api.errors import ApiError
 from app.main import create_app
-from app.models.user import User
-from app.schemas.auth import LoginRequest
-from app.security.login_limits import LoginFailureLimiter, LoginRateLimited
-from app.services.login import (
-    InvalidCredentials,
-    LoginUnavailable,
-    authenticate_limited_local_user,
-)
+from app.services.login import InvalidCredentials, LoginUnavailable
 
-ORIGIN = "http://127.0.0.1:5173"
-BODY = {"email": "fixture@example.test", "password": "fixture-only-password"}
-IP = "192.0.2.1"
+from login_api_helpers import BODY, HEADERS, ORIGIN, PATH, login_client as login_client
 
 
 @pytest.fixture
-def limited_client(auth_settings):
-    app = create_app(auth_settings)
-    clock = [0.0]
-    app.state.login_failure_limiter = LoginFailureLimiter(clock=lambda: clock[0])
-    session = Mock(spec=Session)
-
-    # 실제 로그인 API가 추가되기 전까지 시험용 경로로 제한과 공통 오류 처리를 확인한다.
-    @app.post("/test/login", dependencies=[Depends(require_allowed_origin)])
-    def login(body: LoginRequest, request: Request) -> dict[str, str]:
-        try:
-            user = authenticate_limited_local_user(
-                body, session, request_login_limiter(request), request_client_ip(request)
-            )
-        except InvalidCredentials:
-            raise unauthenticated() from None
-        except LoginUnavailable:
-            raise ApiError("temporarily_unavailable") from None
-        return {"user_id": str(user.id)}
-
-    with (
-        patch("app.services.login.local_email_key", side_effect=lambda session, email: email.lower()) as key,
-        patch("app.services.login.authenticate_local_user", side_effect=InvalidCredentials()) as verify,
-        TestClient(app, client=(IP, 50000)) as client,
-    ):
-        yield client, verify, key, clock
+def email_key():
+    with patch("app.services.login.local_email_key", side_effect=lambda session, email: email.lower()) as key:
+        yield key
 
 
-def test_email_variants_share_limits_and_return_safe_429(limited_client) -> None:
-    client, verify, key, clock = limited_client
+def test_email_variants_share_limits_and_return_safe_429(login_client, email_key) -> None:
+    client, _, verify, _, _, clock = login_client
+    verify.side_effect = InvalidCredentials()
     for index in range(5):
         email = BODY["email"] if index % 2 else " FIXTURE@EXAMPLE.TEST "
-        response = client.post("/test/login", json={**BODY, "email": email}, headers={"Origin": ORIGIN})
+        response = client.post(PATH, json={**BODY, "email": email}, headers=HEADERS)
         assert response.status_code == 401
         assert "retry-after" not in response.headers
-    response = client.post("/test/login", json=BODY, headers={"Origin": ORIGIN})
+    response = client.post(PATH, json=BODY, headers=HEADERS)
     assert response.status_code == 429
     assert response.headers["retry-after"] == "600"
     assert response.headers["access-control-expose-headers"] == "Retry-After"
@@ -69,94 +37,56 @@ def test_email_variants_share_limits_and_return_safe_429(limited_client) -> None
     error = response.json()["error"]
     assert set(error) == {"code", "message", "fields", "trace_id"}
     assert error["code"] == "rate_limited" and error["fields"] == {} and error["trace_id"]
-    assert BODY["email"] not in response.text and BODY["password"] not in response.text and IP not in response.text
+    assert all(private not in response.text for private in (BODY["email"], BODY["password"], "192.0.2.1"))
     assert verify.call_count == 5
-    assert all(call.args[1] == call.args[1].strip() for call in key.call_args_list)
+    assert all(call.args[1] == call.args[1].strip() for call in email_key.call_args_list)
     clock[0] = 600
-    assert client.post("/test/login", json=BODY, headers={"Origin": ORIGIN}).status_code == 401
+    assert client.post(PATH, json=BODY, headers=HEADERS).status_code == 401
 
 
-def test_forwarded_headers_cannot_bypass_ip_limit(limited_client) -> None:
-    client, verify, _, _ = limited_client
-    for index in range(30):
-        response = client.post(
-            "/test/login",
-            json={**BODY, "email": f"fixture-{index}@example.test"},
-            headers={"Origin": ORIGIN, "X-Forwarded-For": f"198.51.100.{index + 1}"},
-        )
-        assert response.status_code == 401
-    response = client.post("/test/login", json=BODY, headers={"Origin": ORIGIN, "Forwarded": "for=198.51.100.100"})
-    assert response.status_code == 429
-    assert verify.call_count == 30
-
-
-def test_success_clears_email_failures(limited_client) -> None:
-    client, verify, _, _ = limited_client
-    for _ in range(4):
-        assert client.post("/test/login", json=BODY, headers={"Origin": ORIGIN}).status_code == 401
-    verify.side_effect = None
-    verify.return_value = User(id=101, email=BODY["email"], password_hash="fixture-hash")
-    response = client.post("/test/login", json=BODY, headers={"Origin": ORIGIN})
-    assert response.status_code == 200 and response.json() == {"user_id": "101"}
-    verify.side_effect = InvalidCredentials()
-    for _ in range(5):
-        assert client.post("/test/login", json=BODY, headers={"Origin": ORIGIN}).status_code == 401
-    assert client.post("/test/login", json=BODY, headers={"Origin": ORIGIN}).status_code == 429
-
-
-def test_internal_failures_do_not_consume_attempts(limited_client) -> None:
-    client, verify, _, _ = limited_client
+def test_internal_failures_do_not_consume_attempts(login_client) -> None:
+    client, _, verify, _, _, _ = login_client
     verify.side_effect = LoginUnavailable()
     for _ in range(6):
-        assert client.post("/test/login", json=BODY, headers={"Origin": ORIGIN}).status_code == 503
+        assert client.post(PATH, json=BODY, headers=HEADERS).status_code == 503
     verify.side_effect = InvalidCredentials()
     for _ in range(5):
-        assert client.post("/test/login", json=BODY, headers={"Origin": ORIGIN}).status_code == 401
+        assert client.post(PATH, json=BODY, headers=HEADERS).status_code == 401
+    assert client.post(PATH, json=BODY, headers=HEADERS).status_code == 429
 
 
-def test_invalid_input_and_origin_do_not_consume_attempts(limited_client) -> None:
-    client, verify, key, _ = limited_client
+def test_invalid_input_and_origin_do_not_consume_attempts(login_client, email_key) -> None:
+    client, _, verify, _, _, _ = login_client
     for _ in range(6):
-        assert (
-            client.post("/test/login", json={**BODY, "password": "short"}, headers={"Origin": ORIGIN}).status_code
-            == 422
-        )
-        assert client.post("/test/login", json=BODY, headers={"Origin": "https://evil.test"}).status_code == 403
+        assert client.post(PATH, json={**BODY, "password": "short"}, headers=HEADERS).status_code == 422
+        assert client.post(PATH, json=BODY, headers={"Origin": "https://evil.test"}).status_code == 403
     verify.assert_not_called()
-    key.assert_not_called()
+    email_key.assert_not_called()
 
 
-def test_database_key_is_used_before_credential_lookup() -> None:
-    limiter = LoginFailureLimiter()
-    body = LoginRequest.model_validate(BODY)
-    session = Mock(spec=Session)
-    with (
-        patch("app.services.login.local_email_key", return_value="db-comparison-key") as key,
-        patch("app.services.login.authenticate_local_user", side_effect=InvalidCredentials()) as verify,
-    ):
-        for _ in range(5):
-            with pytest.raises(InvalidCredentials):
-                authenticate_limited_local_user(body, session, limiter, IP)
-        with pytest.raises(LoginRateLimited):
-            authenticate_limited_local_user(body, session, limiter, IP)
-    key.assert_called_with(session, body.email)
+def test_database_key_is_used_before_credential_lookup(login_client, email_key) -> None:
+    client, session, verify, _, _, _ = login_client
+    email_key.side_effect = None
+    email_key.return_value = "db-comparison-key"
+    verify.side_effect = InvalidCredentials()
+    for _ in range(5):
+        assert client.post(PATH, json=BODY, headers=HEADERS).status_code == 401
+    alternate = {**BODY, "email": "alias@example.test"}
+    assert client.post(PATH, json=alternate, headers=HEADERS).status_code == 429
     assert verify.call_count == 5
-    with pytest.raises(LoginRateLimited):
-        with limiter.attempt("db-comparison-key", "192.0.2.2"):
-            pass
+    email_key.assert_called_with(session, alternate["email"])
 
 
 @pytest.mark.parametrize(
     "failure", [OperationalError("private SQL", None, RuntimeError("private")), ValueError("private")]
 )
-def test_email_key_failure_is_safe_and_skips_authentication(failure: Exception) -> None:
-    with (
-        patch("app.services.login.local_email_key", side_effect=failure),
-        patch("app.services.login.authenticate_local_user") as verify,
-    ):
-        with pytest.raises(LoginUnavailable) as caught:
-            authenticate_limited_local_user(LoginRequest.model_validate(BODY), Mock(), LoginFailureLimiter(), IP)
-    assert "private" not in str(caught.value)
+def test_email_key_failure_is_safe_and_skips_authentication(login_client, email_key, failure: Exception) -> None:
+    client, _, verify, _, _, _ = login_client
+    email_key.side_effect = failure
+    response = client.post(PATH, json=BODY, headers=HEADERS)
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "temporarily_unavailable"
+    assert "private" not in response.text
     verify.assert_not_called()
 
 

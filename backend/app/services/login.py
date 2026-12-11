@@ -59,16 +59,6 @@ def authenticate_local_user(request: LoginRequest, session: Session) -> User:
         raise LoginUnavailable(failure=FailureDetails.from_exception("password_verify", exc)) from None
 
 
-def authenticate_limited_local_user(
-    request: LoginRequest, session: Session, limiter: LoginFailureLimiter, client_ip: str
-) -> User:
-    """실패 제한을 적용한 뒤 비밀번호를 검사한다. DB·해시 오류는 실패 횟수에 넣지 않는다."""
-    with local_login_attempt(request, session, limiter, client_ip) as attempt:
-        user = authenticate_local_user(request, session)
-        attempt.succeeded()
-        return user
-
-
 def _rollback(session: Session, stage: FailureStage = "rollback") -> None:
     try:
         session.rollback()
