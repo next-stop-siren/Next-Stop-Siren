@@ -22,7 +22,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 import pytest
-from sqlalchemy import func, make_url, select, text
+from sqlalchemy import event, func, make_url, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.schema import CreateSchema, DropSchema
@@ -33,6 +33,7 @@ from app.models.chat_job import ChatJob, ChatQueueMember, ConversationHold
 from app.models.conversation import Conversation, Message
 from app.models.quota import ChatQuota, QuotaReservation
 from app.models.user import User
+from app.repositories import chat_jobs as job_repository
 from app.repositories import quotas as quota_repository
 from app.services import chat_context, chat_queue, chat_runner, quota
 from app.services.chat import NotLatestQuestion, RetryNotAllowed
@@ -282,6 +283,77 @@ def test_the_context_is_in_pair_order_and_leaves_out_the_oldest_pairs_over_the_b
     ]
     # The left-out pair stays in the history.
     assert session.scalar(select(func.count()).select_from(Message).where(Message.conversation_id == a)) == 8
+
+
+def test_context_reads_only_budgeted_bodies_and_counts_old_pairs(orm_test_session):
+    session = orm_test_session
+    user_id = add_user(session)
+    conversation_id = add_conversation(session, user_id)
+
+    def question(key, content):
+        row = Message(
+            conversation_id=conversation_id,
+            role="user",
+            status="completed",
+            content=content,
+            completed_at=T0,
+            request_key=key,
+        )
+        session.add(row)
+        session.flush()
+        return row.id
+
+    def answer(question_id, content, *, status="completed", attempt=1):
+        session.add(
+            Message(
+                conversation_id=conversation_id,
+                role="assistant",
+                status=status,
+                content=content,
+                completed_at=T0 if status == "completed" else None,
+                error_code=None if status == "completed" else "provider_failed",
+                reply_to_message_id=question_id,
+                attempt_no=attempt,
+                retry_key=f"retry-{attempt}" if attempt > 1 else None,
+            )
+        )
+        session.flush()
+
+    for index in range(48):
+        answer(question(f"old-{index}", "오래된 질문"), "본문" * 1000)
+    older = question("older", "🇰🇷")
+    newer = question("newer", "한")
+    no_completion = question("incomplete", "미완료")
+    current = question("current", "현재")
+    # The answers can follow even the current question's ID. Include the first
+    # completed answer only and ignore both the failed attempt and a future pair.
+    answer(older, "답")
+    answer(older, "둘째 완료", attempt=2)
+    answer(newer, None, status="failed")
+    answer(newer, "🙂", attempt=2)
+    answer(no_completion, None, status="failed")
+    answer(question("future", "미래"), "제외")
+
+    def record(_conn, cursor, statement, *_args):
+        if "char_length" in statement:
+            length_rows.append(cursor.rowcount)
+        elif ".content" in statement:
+            body_rows.append(cursor.rowcount)
+        else:
+            count_rows.append(cursor.rowcount)
+
+    bind = session.get_bind()
+    for budget, expected in [(5, [("🇰🇷", "답"), ("한", "🙂")]), (4, [("한", "🙂")]), (1, [])]:
+        length_rows, body_rows, count_rows = [], [], []
+        event.listen(bind, "after_cursor_execute", record)
+        try:
+            pairs, total = job_repository.context_before(session, conversation_id, current, character_budget=budget)
+        finally:
+            event.remove(bind, "after_cursor_execute", record)
+        assert pairs == expected and total == 50
+        assert count_rows == [1]
+        assert length_rows == ([16] if budget >= 2 else [])
+        assert body_rows == ([len(expected)] if expected else [])
 
 
 def test_skip_resumes_and_a_retry_still_goes_first_and_pauses_again_on_failure(orm_test_session):
@@ -644,6 +716,75 @@ def test_after_a_restart_waiting_jobs_run_and_a_cut_off_execution_is_interrupted
         resumed = reader.get(ChatJob, waiting)
         assert resumed.state == "completed"
         assert reader.get(Message, resumed.answer_message_id).content == "모의 답변입니다."
+
+
+def test_the_fifth_member_runs_after_a_slot_frees_before_an_earlier_member_drains(committed_queue_sessions):
+    sessions = committed_queue_sessions
+    ledger = FakeLedger()
+    with sessions() as setup:
+        for label, count in (("a", 5), ("b", 1), ("c", 1), ("d", 1), ("e", 1)):
+            user_id = add_user(setup, f"{label}@fairness.example.test")
+            conversation_id = add_conversation(setup, user_id)
+            for number in range(1, count + 1):
+                ask(setup, ledger, user_id, conversation_id, f"{label}{number}", None)
+        setup.commit()
+
+    start = time.monotonic()
+    unblock = threading.Event()
+    four_started = threading.Event()
+    fifth_started = threading.Event()
+    provider_lock = threading.Lock()
+    starts = []
+    active = set()
+    peak = 0
+
+    class TimedMock:
+        def stream(self, messages, *, timeout_seconds):
+            nonlocal peak
+            key = messages[-1].content.split()[-1]
+            label = key[0]
+            with provider_lock:
+                assert label not in active
+                active.add(label)
+                peak = max(peak, len(active))
+                starts.append((key, round((time.monotonic() - start) * 1000)))
+                if len(active) == 4:
+                    four_started.set()
+                if key == "e1":
+                    fifth_started.set()
+            try:
+                if label in "bcd":
+                    assert unblock.wait(10)
+                else:
+                    assert four_started.wait(10)
+                    time.sleep(0.08)
+                yield "모의 답변"
+            finally:
+                with provider_lock:
+                    active.remove(label)
+
+    worker = chat_runner.ChatJobWorker(sessions, TimedMock(), ledger, max_members=4, poll_seconds=0.02)
+    worker.start()
+    try:
+        assert fifth_started.wait(12)
+        unblock.set()
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline:
+            with sessions() as reader:
+                count = reader.scalar(select(func.count()).select_from(ChatJob).where(ChatJob.state == "completed"))
+            if count == 9:
+                break
+            time.sleep(0.02)
+    finally:
+        unblock.set()
+        worker.stop(timeout=12)
+
+    order = [key for key, _ in starts]
+    print(f"fairness starts_ms={starts} max_active={peak}")
+    assert count == 9
+    assert peak == 4
+    assert [key for key in order if key.startswith("a")] == ["a1", "a2", "a3", "a4", "a5"]
+    assert order.index("e1") < order.index("a2")
 
 
 @pytest.mark.parametrize("crash_stage", ["accepted", "claim", "provider", "before_commit", "after_commit"])
