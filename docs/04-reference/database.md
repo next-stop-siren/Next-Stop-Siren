@@ -1,6 +1,6 @@
 # 데이터베이스 설계
 
-**Rev 9 · 2026-12-09 (KST), B71-OPS-074 운영자 실행 지표** · 기준 main: [`9fac7f8`](https://github.com/next-stop-siren/Next-Stop-Siren/tree/9fac7f800fe911c2d0a7123da4a8356883a2f8e4) + [#145](https://github.com/next-stop-siren/Next-Stop-Siren/issues/145)의 변경
+**Rev 10 · 2026-12-12 (KST), B71-OBS-078 실행 문맥 조회** · 코드 기준 [`85ba65d`](https://github.com/next-stop-siren/Next-Stop-Siren/tree/85ba65d9124c6bd9d411094e8bedd76d094a16e5)
 
 변경 근거: [PR #57](https://github.com/next-stop-siren/Next-Stop-Siren/pull/57) · [PR #59](https://github.com/next-stop-siren/Next-Stop-Siren/pull/59) · [PR #62](https://github.com/next-stop-siren/Next-Stop-Siren/pull/62) · [#66](https://github.com/next-stop-siren/Next-Stop-Siren/issues/66) · [#75](https://github.com/next-stop-siren/Next-Stop-Siren/issues/75). Rev는 이 문서의 계약·상태·범위 변경을 추적한다. 유지 규칙은 [협업 흐름](../03-development/workflow.md#문서-rev와-변경-이력)을 따른다.
 
@@ -116,7 +116,7 @@ ORDER BY m.id;
 2. 질문은 공백을 포함한 Unicode 코드 포인트 최대 4000자이며 공백만이면 거부한다. `request_key`는 1~200자이고 별도 공백 제한을 추가하지 않으며 화면에서는 UUID를 권장한다. 두 필드의 NUL(`U+0000`)은 저장 전 HTTP 422로 거부한다. 질문과 키의 원문을 보존하며 접수 때는 질문·작업·예약을 짧은 트랜잭션에서 저장한다. 첫 `pending` 답변은 작업의 실행 시작 때 생성한다. 같은 요청 키의 다른 본문은 충돌로 처리하고, 동일 재전송은 기존 결과를 조회한다.
 3. 완료된 답변만 다음 AI 문맥에 넣는다. 실패·중단 답변의 `content`는 NULL이다. S11의 승인된 [GPT 기준](ai.md)에 따라 과거 완성 질문+답변 쌍 뒤 현재 질문을 추가한다. 실패·중단·진행 쌍은 AI 문맥에서 제외하고 DB·UI 이력은 유지한다. 상태 전이와 `updated_at` 갱신은 서비스가 담당한다.
 
-실행 경로의 `chat_jobs.context_before()`는 `COALESCE(reply_to_message_id, id), id`로 정렬해 연속 접수해도 Q1·A1·Q2·A2 쌍 순서다([#66](https://github.com/next-stop-siren/Next-Stop-Siren/issues/66), [API의 알려진 차이](api.md#알려진-구현-차이와-인수-확인)). 추가 인덱스는 없으며 대화 하나의 완료 행만 정렬한다. 실패·중단·진행 쌍은 문맥에서만 제외하며 이력은 유지한다.
+`chat_jobs.context_before()`는 같은 대화에서 현재 질문보다 앞선 완료 질문과 연결된 완료 답변을 짝짓는다. 같은 질문에 완료 답변이 여러 개 남은 기존 자료에서는 질문 뒤에 생성된 완료 답변 중 ID가 가장 작은 답변을 쓴다. 질문 ID 내림차순으로 쌍 ID와 길이를 먼저 조회해 최근 연속 쌍을 고른다. 앱은 선택한 쌍의 본문을 질문 ID 오름차순으로 받는다. [GPT 기준의 문자 상한과 선택 규칙](ai.md#ai에-보낼-입력-길이-68) · [PR #161](https://github.com/next-stop-siren/Next-Stop-Siren/pull/161)
 
 #53부터 질문은 짧은 트랜잭션에서 질문·작업·예약만 저장하고, 답변 `pending` 행은 작업이 실행을 시작할 때 만든다. 제공자 호출은 트랜잭션 밖에서 수행하고 실행기가 30초 기한을 강제한다. 결과 저장은 `pending`인 행에만 조건부로 적용하므로 늦게 도착한 결과가 종결 상태·새 시도·완료 답변을 덮어쓰지 못한다. 수동 재시도는 같은 질문에 `attempt_no`를 1 올린 새 답변 행을 실행 시작 때 `retry_key`와 함께 만들고 이전 시도 행은 바꾸지 않는다. `messages_retry_key_uq`·`messages_attempt_uq`·`messages_one_pending_uq`가 중복 시도를 DB에서도 막는다. 이전의 60초 `pending` 회복과 D4(가장 최근 생성 질문) 규칙은 대기열의 복구와 “가장 최근 실행된 질문” 규칙으로 바뀌었다. 아래 대기열 절을 본다.
 
@@ -208,6 +208,7 @@ Rev 3까지의 되돌림 SQL(`DROP TABLE` 세 대기열 테이블)은 작업·�
 | 7 | 2026-12-03 | [#136](https://github.com/next-stop-siren/Next-Stop-Siren/issues/136): `users.is_admin` 기본 false·현재 DB 권한 검사·명시적 ID 유지보수와 이메일 guard 결합 이행을 추가했다. 실제 운영 적용·계정 생성은 실행하지 않았다. |
 | 8 | 2026-12-05 | [#141](https://github.com/next-stop-siren/Next-Stop-Siren/issues/141): 새 질문 대기 5개, 수동 재시도에만 10초 간격을 적용하는 예약 규칙을 반영했다. |
 | 9 | 2026-12-09 | [#145](https://github.com/next-stop-siren/Next-Stop-Siren/issues/145): 채팅 작업의 선택적 실행 관측 열과 운영자 접수·종료 조회 인덱스를 추가했다. |
+| 10 | 2026-12-12 | B71-OBS-078의 쌍 선택과 조건부 본문 조회를 반영했다. 스키마와 인덱스는 변경하지 않았다. [PR #161](https://github.com/next-stop-siren/Next-Stop-Siren/pull/161) · [`c8f0f9a`](https://github.com/next-stop-siren/Next-Stop-Siren/commit/c8f0f9ae340579bf6625bbf2779b4b0274c643a7) |
 
 ## 이메일 소유 확인 스키마·기존 DB 이행 (B71-OBS-064)
 

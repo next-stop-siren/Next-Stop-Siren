@@ -1,6 +1,6 @@
 # API 계약
 
-**Rev 9 · 2026-12-09 (KST), B71-OPS-074 운영자 실행 지표** · 기준 main: [`9fac7f8`](https://github.com/next-stop-siren/Next-Stop-Siren/tree/9fac7f800fe911c2d0a7123da4a8356883a2f8e4) + [#145](https://github.com/next-stop-siren/Next-Stop-Siren/issues/145)의 변경
+**Rev 10 · 2026-12-12 (KST), B71-OBS-078 실행 문맥 조회** · 코드 기준 [`85ba65d`](https://github.com/next-stop-siren/Next-Stop-Siren/tree/85ba65d9124c6bd9d411094e8bedd76d094a16e5)
 
 변경 근거: [PR #50](https://github.com/next-stop-siren/Next-Stop-Siren/pull/50) · [PR #56](https://github.com/next-stop-siren/Next-Stop-Siren/pull/56) · [PR #57](https://github.com/next-stop-siren/Next-Stop-Siren/pull/57) · [PR #59](https://github.com/next-stop-siren/Next-Stop-Siren/pull/59) · [PR #62](https://github.com/next-stop-siren/Next-Stop-Siren/pull/62) · [PR #78](https://github.com/next-stop-siren/Next-Stop-Siren/pull/78) · [PR #79](https://github.com/next-stop-siren/Next-Stop-Siren/pull/79). [#69](https://github.com/next-stop-siren/Next-Stop-Siren/issues/69)의 서버 구현 `8921f8a`와 검증 `1cbf709`, [#66](https://github.com/next-stop-siren/Next-Stop-Siren/issues/66)의 문맥 쌍 순서 구현 `308fbba`를 반영했다. Rev는 이 문서의 계약·상태·범위 변경을 추적한다. 유지 규칙은 [협업 흐름](../03-development/workflow.md#문서-rev와-변경-이력)을 따른다.
 
@@ -548,7 +548,7 @@ stateDiagram-v2
 | 보장 | 동작 |
 | --- | --- |
 | 원자적 입장 | 질문·작업·두 기간 예약을 한 트랜잭션으로 저장. 회원 행 → 대화 → 한도 행 순으로 잠가 동시 탭·기기에서도 새 질문 대기 5개와 별도 재시도 대기 1개를 지킨다. 수동 재시도 접수에 직전 접수 후 10초를 적용한다. |
-| 실행 시 문맥 | 실행 시작 때 이전 완료 질문·답변만 `Q1 → A1 → Q2 → A2` 쌍 순서로 읽고 현재 질문을 한 번 붙인다. 실패·중단·진행·`delta`는 제외한다. 과거 쌍과 현재 질문이 합계 16,000자를 넘으면 가장 오래된 쌍부터 쌍 단위로 빼고, 현재 질문과 저장된 이력은 유지한다([GPT 기준](ai.md#ai에-보낼-입력-길이-68)). |
+| 실행 시 문맥 | 실행기는 문자 예산에 들어가는 최근 완료 질문·답변 쌍을 질문 ID 순으로 읽는다. 시스템 지침을 앞에 두고 현재 질문을 끝에 한 번 붙인다. 실패·중단·진행·`delta`는 문맥에서 제외하며 저장된 이력은 유지한다. [GPT 기준](ai.md#ai에-보낼-입력-길이-68) |
 | 저장 뒤 완료 알림 | 답변 저장과 정산이 커밋된 뒤에만 `completed` 이벤트를 보낸다. 커밋이 실패하면 알리지 않고 작업은 `running`으로 남아 복구가 종결한다. |
 | 한 번만 정산 | 작업마다 차감 또는 예약 해제는 정확히 한 번이다. 결과 불명 동안 예약을 유지한다. 초기화를 넘긴 예약 해제는 새 기간 잔량을 늘리지 않는다. |
 | 자동 재시도 없음 | 실패·중단 뒤나 재시작 복구에서 제공자를 다시 부르지 않는다. 기한 + 15초가 지난 `running`은 저장된 완료 답변이 있으면 완료, 아니면 `interrupted`로 종결한다. |
@@ -571,7 +571,7 @@ stateDiagram-v2
 
 ## 알려진 구현 차이와 인수 확인
 
-완료 쌍을 `Q1 → A1 → Q2 → A2`로 구성하는 것이 정책이다. [#66](https://github.com/next-stop-siren/Next-Stop-Siren/issues/66) 전에는 `app.repositories.chat_jobs.context_before()`가 메시지 ID로 정렬해 Q1·Q2가 답변보다 먼저 접수되면 `Q1 → Q2 → A1 → A2`가 됐다. 지금은 질문은 자기 ID, 답변은 `reply_to_message_id`를 쌍 키로 정렬하므로(`conversations.context_order()`) 접수·답변 생성 순서와 관계없이 쌍 순서다. 완료 재시도 답변은 그 질문 뒤에 들어가고 실패한 시도는 이력에만 남는다. 검사는 `test_chat_api_db.py`·`test_conversation_queries_db.py`의 #66 사례다. #68의 `app.services.chat_context`는 이 순서를 그대로 받아 쌍으로 묶고 입력 길이 상한만 적용한다.
+실행 문맥에서 완료 쌍은 `Q1 → A1 → Q2 → A2`처럼 질문 ID 순으로 배치한다. 질문들이 답변보다 먼저 접수되거나 완료 답변이 재시도로 생성돼도 완료 답변은 그 질문 바로 뒤에 놓인다. 저장소는 문자 예산에 들어가는 최근 완료 쌍의 본문만 조회한다. `test_chat_queue_db.py`는 쌍 순서와 본문 조회 범위를 확인한다. [GPT 기준의 문맥 조회](ai.md#호출과-대화-문맥) · [PR #161](https://github.com/next-stop-siren/Next-Stop-Siren/pull/161)
 
 아래는 구현 변경과 실제 화면 통합 때 유지할 인수 목록이다. 체크박스는 이 문서 작업에서 테스트를 재실행했다는 표시가 아니다.
 
@@ -599,6 +599,7 @@ stateDiagram-v2
 | 7 | 2026-12-03 | [#136](https://github.com/next-stop-siren/Next-Stop-Siren/issues/136): `users.is_admin` 기본 false·현재 DB 권한 검사·명시적 ID 유지보수와 이메일 guard 결합 이행을 추가했다. 실제 운영 적용·계정 생성은 실행하지 않았다. |
 | 8 | 2026-12-05 | [#141](https://github.com/next-stop-siren/Next-Stop-Siren/issues/141): 새 질문 접수 간격을 없애고 회원당 새 질문 대기를 5개로 늘렸다. 수동 재시도에 직전 접수 후 10초와 별도 대기 1개를 유지했다. |
 | 9 | 2026-12-09 | [#145](https://github.com/next-stop-siren/Next-Stop-Siren/issues/145): 운영자 전용 대기열·요청 추이, 호스트 관측, 안전한 요청 이력 조회를 추가했다. |
+| 10 | 2026-12-12 | B71-OBS-078의 실행 문맥 본문 조회 범위를 반영하고 문자 상한 설명을 GPT 기준에 연결했다. [PR #161](https://github.com/next-stop-siren/Next-Stop-Siren/pull/161) · [`c8f0f9a`](https://github.com/next-stop-siren/Next-Stop-Siren/commit/c8f0f9ae340579bf6625bbf2779b4b0274c643a7) |
 
 ## 운영자 상태 (OPS-067)
 

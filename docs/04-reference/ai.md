@@ -1,6 +1,6 @@
 # S11 GPT 연결 기준
 
-**Rev 6 · 2026-12-05 (KST)** · 기반 코드: [`654780f`](https://github.com/next-stop-siren/Next-Stop-Siren/tree/654780f9ea29240173cc8e24dc366f57027d146f) + [#140](https://github.com/next-stop-siren/Next-Stop-Siren/issues/140)의 교통 질문 지침
+**Rev 7 · 2026-12-12 (KST), B71-OBS-078 실행 문맥 조회** · 코드 기준 [`85ba65d`](https://github.com/next-stop-siren/Next-Stop-Siren/tree/85ba65d9124c6bd9d411094e8bedd76d094a16e5)
 
 변경 근거: [PR #45](https://github.com/next-stop-siren/Next-Stop-Siren/pull/45) · [PR #46](https://github.com/next-stop-siren/Next-Stop-Siren/pull/46) · [PR #62](https://github.com/next-stop-siren/Next-Stop-Siren/pull/62) · [#66](https://github.com/next-stop-siren/Next-Stop-Siren/issues/66). Rev는 이 문서의 계약·상태·범위 변경을 추적한다. 유지 규칙은 [협업 흐름](../03-development/workflow.md#문서-rev와-변경-이력)을 따른다.
 
@@ -44,9 +44,9 @@
 - 호출 시작부터 **30초 기한과 취소를 실제로 강제**한다. timeout 인자를 전달했다는 이유만으로 완료로 판단하지 않는다. 격리 어댑터의 요청 대기·취소와 timeout을 검증하고 늦은 결과가 종결된 답변을 덮어쓰지 못하게 한다. 제공자 쪽 생성이나 할당 차감까지 중단된다고 보장하지 않는다.
 - HTTP 클라이언트·SDK·어댑터의 **자동 재시도는 끈다**. S10의 같은 키 재전송은 기존 결과 조회이며 새 제공자 호출이 아니다. 수동 재시도와 모의 스트리밍은 PR #62의 실행기에 연결됐다. #68에서 실제 어댑터에 `stream`을 더해 대기열 실행기(`ChatJobWorker`)가 그대로 쓸 수 있다. 공개 앱의 제공자 전환은 별도 승인이다.
 - 다음 GPT 입력은 **서버 시스템 지침, 과거의 완성된 질문+답변 쌍, 현재 질문 한 건** 순서다. 지침은 한국의 교통법규·도로 안전을 답변 범위로 두며, 인사나 범위 밖 요청에는 정중하게 교통 질문을 안내한다. 교통 맥락의 후속 질문은 앞선 쌍을 활용하도록 지시한다. `completed` 답변에 연결된 질문과 답변만 과거 쌍으로 포함한다.
-- 과거 답변이 `failed`, `interrupted`, `pending`이면 그 질문과 답변을 **쌍 전체로 AI 문맥에서 제외**한다. 해당 기록은 DB와 UI 이력에 그대로 남긴다. 문맥에서 제외하려고 행을 삭제하거나 이력 조회를 필터링하지 않는다.
+- `failed`, `interrupted`, `pending` 상태의 답변 시도와 부분 출력은 AI 입력에서 제외한다. 이후 재시도에서 `completed` 답변이 생기면 그 질문과 완료 답변은 과거 문맥에 포함할 수 있다. 저장된 모든 시도 기록은 DB와 UI 이력에 남는다.
 
-실행 경로 `chat_jobs.context_before()`는 완료 쌍을 질문 기준 쌍 순서(Q1·A1·Q2·A2)로 읽는다. 질문이 답변보다 먼저 여러 개 접수돼도 같다([#66](https://github.com/next-stop-siren/Next-Stop-Siren/issues/66), [API의 알려진 차이](api.md#알려진-구현-차이와-인수-확인)). #68의 `app.services.chat_context`는 이 순서를 다시 정렬하지 않고 그대로 받아 쌍으로 묶은 뒤 아래 입력 길이 상한을 적용한다. 순서가 맞지 않는 행은 쌍으로 묶지 않고 문맥에서 뺀다. 격리 어댑터·테스트 존재는 실제 AI 공개·브라우저 통합 완료 증거가 아니다. API 상태·저장 규칙은 [API 기준](api.md), 기록 구조는 [DB 설계](database.md)를 함께 따른다.
+실행기는 16,000자에서 시스템 지침과 현재 질문 길이를 빼 과거 문맥에 쓸 문자 수를 계산한다. `chat_jobs.context_before()`는 현재 질문보다 앞선 같은 대화의 완료 질문과 연결된 완료 답변을 DB에서 짝짓는다. 질문 ID 내림차순으로 쌍 ID와 본문 길이를 묶음 조회하고, 처음으로 한도를 넘는 쌍에서 멈춘다. 선택한 최신 연속 쌍의 본문을 질문 ID 오름차순으로 애플리케이션에 반환한다. 서비스는 시스템 지침, 조회한 쌍(Q1·A1·Q2·A2), 현재 질문 순으로 입력 메시지를 만든다. 전체 유효 쌍 수는 DB에서 별도로 세어 보낸 쌍 수와 제외한 쌍 수를 기록한다. API 상태·저장 규칙과 기록 구조는 관련 기준을 따른다. [PR #161](https://github.com/next-stop-siren/Next-Stop-Siren/pull/161) · [API 기준](api.md) · [DB 설계](database.md)
 
 ### 스트림 응답의 종료 판정
 
@@ -81,7 +81,9 @@
 
 이 상한은 호출 1회의 입력 길이만 줄인다. 회원의 일일 400회·6시간 100회 한도와 별개이고, 제공자 토큰 사용량·비용·Codyssey 파일럿 예산 차감량을 보장하거나 대신하지 않는다. 최대 크기 호출이 몇 번 가능한지는 대시보드 차감을 확인하기 전에는 계산하지 않는다.
 
-[OpenAI 공식 문서](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)에 따르면 `max_completion_tokens`는 화면에 보이는 출력과 reasoning 토큰을 합한 상한이다. 2048 토큰의 가시 답변을 보장하지 않는다. **Codyssey의 이 매개변수 호환성과 실제 제공자 동작은 아직 검증하지 않았다.** 제공자가 거부하면 실패로 처리하며, 매개변수를 빼거나 다른 값·모델로 재호출하지 않는다. 실제 확인은 별도 승인 뒤에 한다.
+OpenAI의 `max_completion_tokens` 상한에는 화면에 보이는 출력과 reasoning 토큰이 함께 들어간다. [OpenAI 공식 문서](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)
+
+2026-11-28 파일럿에서 배포 코드의 제공자 선택과 저장된 비모의 답변을 대조해 Codyssey `gpt-5.5` 스트림 1건의 성공을 확인했다. Codyssey의 일반적인 매개변수 호환성과 `max_completion_tokens=2048` 상한의 정확한 적용 여부는 미검증이다. EC2의 개별 요청 로그와 제공자 사용량·청구 자료는 조회하지 않았다. 제공자가 매개변수를 거부하면 해당 호출을 실패로 종결한다. 격리 검증을 위한 추가 호출은 별도 승인을 받아 실행한다. [백엔드 지침의 파일럿 기록](../03-development/backend.md#s11-gpt-어댑터와-격리-스모크-시험)
 
 ## 격리 시험과 인수 확인
 
@@ -105,3 +107,4 @@
 | 4 | 2026-11-06 | #68: complete·stream의 출력 요청 상한을 2048로 고정하고 reasoning 포함 의미와 Codyssey 호환성 미검증을 명시했다. 2~3명·1주 파일럿의 총 500만 예산, 450만 수동 중단·50만 예비분과 대시보드 확인 기준을 정리하고 승인된 입력 힌트와 맞췄다. |
 | 5 | 2026-11-25 | B71-OBS-026: mock 기본값을 유지하며 서버의 명시적 Codyssey 선택과 설정 오류 시 시작 실패를 추가했다. 잘못된 스트림 구조와 종료 뒤 추가 답변을 실패 처리하고 모의 회귀 검사로 부분 응답의 성공 처리를 막는다. 실제 호출·공개 전환은 수행하지 않았다. |
 | 6 | 2026-12-05 | [#140](https://github.com/next-stop-siren/Next-Stop-Siren/issues/140): 교통 분야 지침을 시스템 메시지로 추가하고 문자 상한에 포함했다. 인사·범위 밖 요청의 안내와 교통 후속 질문 처리를 지시한다. |
+| 7 | 2026-12-12 | B71-OBS-078에서 문자 예산에 들어가는 완료 쌍만 DB에서 본문을 조회하고 순서·집계를 유지하는 실행 경로를 반영했다. [PR #161](https://github.com/next-stop-siren/Next-Stop-Siren/pull/161) · [`c8f0f9a`](https://github.com/next-stop-siren/Next-Stop-Siren/commit/c8f0f9ae340579bf6625bbf2779b4b0274c643a7) |

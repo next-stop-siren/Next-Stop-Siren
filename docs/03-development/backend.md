@@ -1,6 +1,6 @@
 # 백엔드 작업 지침
 
-**Rev 1 · 2026-12-12 (KST)** · 코드 기준 [`2d9782d`](https://github.com/next-stop-siren/Next-Stop-Siren/tree/2d9782d730959295fcb5689e01cf20bc4bd12597)
+**Rev 2 · 2026-12-12 (KST)** · 코드 기준 [`85ba65d`](https://github.com/next-stop-siren/Next-Stop-Siren/tree/85ba65d9124c6bd9d411094e8bedd76d094a16e5)
 
 변경 근거는 [회원 채팅 연결 PR #78](https://github.com/next-stop-siren/Next-Stop-Siren/pull/78), [Codyssey 연결 PR #111](https://github.com/next-stop-siren/Next-Stop-Siren/pull/111), [11월 28일 파일럿 배포 기록](https://github.com/next-stop-siren/Next-Stop-Siren/actions/runs/46039251506)이다. Rev 유지 방법은 [협업 흐름](workflow.md#문서-rev와-변경-이력)을 따른다.
 
@@ -52,7 +52,7 @@ Python 모듈·함수·변수는 `snake_case`, 클래스는 `PascalCase`를 쓴�
 
 ## 채팅과 오류
 
-채팅에는 필요한 이전 문맥을 전달하고 질문·응답을 사용자별로 저장·조회한다. S11 실제 연결의 고정 모델·30초 기한·자동 재시도 금지·완성 쌍 문맥은 [GPT 기준](../04-reference/ai.md)을 따른다. 실행 경로는 완료 쌍만 질문 기준 쌍 순서로 읽는다([#66](https://github.com/next-stop-siren/Next-Stop-Siren/issues/66), [API의 알려진 차이](../04-reference/api.md#알려진-구현-차이와-인수-확인)). `app/services/chat_context.py`는 그 순서를 그대로 쌍으로 묶고 입력 길이 상한(과거 대화 + 현재 질문 16,000자, #68 승인) 안에서 가장 최근 쌍만 보낸다. 예상 가능한 실패는 명시적인 예외·결과로 처리한다. 외부 서비스·DB 오류의 세부 정보나 비밀값은 서버 기록으로 제한하고 사용자에게는 공개 오류를 반환한다.
+채팅에는 필요한 이전 문맥을 전달하고 질문·응답을 사용자별로 저장·조회한다. `app/repositories/chat_jobs.py`는 시스템 지침과 현재 질문을 포함한 16,000자 상한에 들어가는 최근 완료 쌍의 본문만 읽는다. `app/services/chat_context.py`는 조회한 쌍을 질문 ID 순으로 모델 입력에 넣는다. 예상 가능한 실패는 명시적인 예외·결과로 처리한다. 외부 서비스·DB 오류의 세부 정보나 비밀값은 서버 기록으로 제한하고 사용자에게는 공개 오류를 반환한다. [GPT 기준의 문맥 구성과 제공자 규칙](../04-reference/ai.md#호출과-대화-문맥)
 
 회원 화면은 질문 접수 응답 `202`의 작업과 한도를 먼저 반영한다. 이후 `Authorization` 헤더를 붙인 `fetch`로 회원 단위 `GET /api/chat/events` SSE를 읽어 진행 상태와 임시 답변을 표시한다. 완료 이벤트를 받은 뒤 저장된 답변을 표시한다. 재연결 시 `since` 스냅샷과 필요한 작업 조회로 상태를 복구하고, 대화를 열면 저장된 메시지와 작업 이력을 함께 읽는다. 경로와 이벤트 계약은 [회원 채팅 대기열 API](../04-reference/api.md#회원-채팅-대기열-53)를 따른다.
 
@@ -95,3 +95,4 @@ Pydantic 공개 입력·출력은 `app/schemas/auth.py`(인증), `chat.py`(대�
 ## 변경 이력
 
 - **Rev 1 · 2026-12-12 (KST)** — 회원 화면의 SSE 연결과 저장 이력 복구, 11월 28일 Codyssey 파일럿에서 확인한 범위를 기록했다.
+- **Rev 2 · 2026-12-12 (KST)** — B71-OBS-078의 DB 완료 쌍 선택과 모델 입력 구성을 반영했다. [PR #161](https://github.com/next-stop-siren/Next-Stop-Siren/pull/161) · [`c8f0f9a`](https://github.com/next-stop-siren/Next-Stop-Siren/commit/c8f0f9ae340579bf6625bbf2779b4b0274c643a7)
