@@ -1,17 +1,21 @@
 # Next-Stop-Siren
 
+파일럿은 2026년 12월 14일(KST)에 종료했다. 마지막 성공 배포는 12월 13일(KST), 커밋 `a437e9e`였다. EC2 인스턴스와 연결 디스크, DuckDNS 등록을 제거했고 파일럿 이미지 게시 및 배포 워크플로를 비활성화했다. 현재 접속할 수 있는 운영 사이트는 없다. [12월 13일 배포 기록](https://github.com/next-stop-siren/Next-Stop-Siren/actions/runs/49078690575) 로컬 실행 방법은 아래에 있다.
+
 Next-Stop-Siren은 대한민국 교통법이 궁금한 사람이 자연어로 질문하고 본인의 대화 기록을 다시 확인하는 챗봇 프로젝트다. 기본 제공자는 무료 모의 응답이며, 서버에서 `CHAT_PROVIDER=codyssey`를 설정하면 실제 AI를 사용한다. 답변 정확성과 법령 최신성의 검증 범위는 서비스 문서에서 확인할 수 있다. [서비스 범위](docs/01-start/service-scope.md) · [기술 구성](docs/01-start/stack.md) · [API 기준](docs/04-reference/api.md) · [AI 연결 기준](docs/04-reference/ai.md)
 
 ## 파일럿 운영과 저장소 상태 (2026-12-12 KST)
 
-- **배포와 `main`** — 12월 9일 성공한 파일럿 배포의 앱 소스는 `0a99363`이다. 이 README의 코드 기준은 그 뒤 변경이 병합된 `main`의 `078f76c`다. [12월 9일 배포](https://github.com/next-stop-siren/Next-Stop-Siren/actions/runs/48254485586) · [기준 `main` CI](https://github.com/next-stop-siren/Next-Stop-Siren/actions/runs/48848794622)
+아래는 12월 12일 당시의 배포·검증 기록이다.
+
+- **배포와 `main`** — 12월 9일 성공한 파일럿 배포의 앱 소스는 `0a99363`이다. 당시 문서의 코드 기준은 그 뒤 변경이 병합된 `main`의 `078f76c`다. [12월 9일 배포](https://github.com/next-stop-siren/Next-Stop-Siren/actions/runs/48254485586) · [기준 `main` CI](https://github.com/next-stop-siren/Next-Stop-Siren/actions/runs/48848794622)
 - **파일럿 사용자 확인** — 운영 담당자가 Google 가입, 새로고침 후 세션 유지, 로그아웃, 같은 계정 재로그인을 확인했다. 12월 6일 가입 확인 메일은 Gmail 받은편지함에, 재전송 메일은 스팸함에 도착했다. 메일함 도착은 서버의 SMTP 제출 결과와 별도로 운영 담당자가 확인했다. [파일럿 완료 기록 #73](https://github.com/next-stop-siren/Next-Stop-Siren/issues/73) · [메일 수신 기록 #138](https://github.com/next-stop-siren/Next-Stop-Siren/issues/138#issuecomment-7446591014)
 - **AI 답변 확인** — 11월 28일 질문 1건의 답변 완료·저장, 새로고침 후 재조회, 일일·6시간 한도의 각 1회 차감을 확인했다. 배포 코드와 저장된 비모의 답변을 대조해 Codyssey `gpt-5.5` 스트림으로 판단했다. EC2 개별 요청 로그와 제공자 사용량·과금은 조회하지 않았다. [백엔드 지침의 파일럿 기록](docs/03-development/backend.md#s11-gpt-어댑터와-격리-스모크-시험)
 - **완료 범위** — 회원 채팅 화면 연결 [#65](https://github.com/next-stop-siren/Next-Stop-Siren/issues/65), 인증·대기열 통합 검증 [#19](https://github.com/next-stop-siren/Next-Stop-Siren/issues/19)·[#54](https://github.com/next-stop-siren/Next-Stop-Siren/issues/54), 파일럿 운영 [#73](https://github.com/next-stop-siren/Next-Stop-Siren/issues/73)·[#74](https://github.com/next-stop-siren/Next-Stop-Siren/issues/74)·[#75](https://github.com/next-stop-siren/Next-Stop-Siren/issues/75)·[#76](https://github.com/next-stop-siren/Next-Stop-Siren/issues/76)는 닫혔다. 운영에서는 프록시로 구분된 IP를 관찰했고 로그인 제한은 격리 환경에서 검사했다. 백업 사본은 격리 DB에서 복원했다. 부하·알림 확인은 1주·2~3인 파일럿을 위한 짧은 모의 부하와 시험 알림 범위였다. [운영 절차](deploy/README.md) · [2차 마일스톤](https://github.com/next-stop-siren/Next-Stop-Siren/milestone/2)
 
 ## 당시 구현 상태 기록 (2026-10-25)
 
-아래 표는 10월 당시 문서에 설명된 구현 범위와 남은 확인을 보존한 기록이다. 현재 파일럿과 저장소 상태는 위에 정리했다. [당시 기준 `main` 커밋 `2d50da5`](https://github.com/next-stop-siren/Next-Stop-Siren/commit/2d50da5976548db7b85c5b0b931b7c43e622fa15)
+아래 표는 10월 당시 문서에 설명된 구현 범위와 남은 확인을 보존한 기록이다. 파일럿 종료 상태는 문서 첫머리에 정리했다. [당시 기준 `main` 커밋 `2d50da5`](https://github.com/next-stop-siren/Next-Stop-Siren/commit/2d50da5976548db7b85c5b0b931b7c43e622fa15)
 
 | 영역 | 당시 구현·병합된 범위 | 당시 남은 연결·검증 |
 | --- | --- | --- |
@@ -22,7 +26,7 @@ Next-Stop-Siren은 대한민국 교통법이 궁금한 사람이 자연어로 �
 
 #18·#20·#21은 목업 범위로 종료됐다. 이후 #65에서 실제 질문 접수(`202`), 회원 SSE 구독, 재시도·건너뛰기·취소, 한도 표시와 사이드바 대화 목록을 연결했다. 모의 제공자를 사용한 API·DB·브라우저 검사로 확인했다. [10월 27일 병합 PR #78](https://github.com/next-stop-siren/Next-Stop-Siren/pull/78)
 
-제품 범위는 [서비스 범위](docs/01-start/service-scope.md), 실행은 [온보딩](docs/01-start/onboarding.md), 담당별 다음 작업은 [팀 인계](docs/02-team/team-handoff.md), 검사 경계는 [품질 지침](docs/03-development/quality.md)을 따른다.
+제품 범위는 [서비스 범위](docs/01-start/service-scope.md), 실행은 [온보딩](docs/01-start/onboarding.md), 당시 담당별 작업은 [팀 인계](docs/02-team/team-handoff.md), 검사 경계는 [품질 지침](docs/03-development/quality.md)을 따른다.
 
 ## 프런트엔드만 준비하고 실행하기
 
@@ -47,7 +51,7 @@ Windows PowerShell에서는 같은 명령 이름을 `.\local.ps1 frontend-setup`
 
 ## 문서 안내
 
-[문서 지도](docs/README.md)에서 시작하세요. 실행은 [온보딩](docs/01-start/onboarding.md), 담당별 작업은 [팀 인계](docs/02-team/team-handoff.md), API·DB·인증 정책은 [참조 문서](docs/README.md)를 확인하세요.
+[문서 지도](docs/README.md)에서 시작하세요. 실행은 [온보딩](docs/01-start/onboarding.md), 당시 담당별 작업은 [팀 인계](docs/02-team/team-handoff.md), API·DB·인증 정책은 [참조 문서](docs/README.md)를 확인하세요.
 
 ## 전체 API·DB 환경 빠른 시작
 
@@ -98,7 +102,7 @@ Google callback은 `:8000`을 유지합니다. 성공 후 `:5173`으로 이동�
 - `compose.yaml`: 개발·테스트 PostgreSQL 서비스
 - `docs/`: 제품 범위, API·DB·인증 기준, 온보딩 및 팀 지침
 
-루트 Compose는 개발·테스트 DB 전용이며 프런트엔드와 API는 위 로컬 명령으로 호스트에서 실행합니다. 별도 `deploy/compose.yaml`의 [단일 EC2 운영 구성과 실제 시험 배포](deploy/README.md)는 구분합니다. 로컬 `build`는 프런트엔드 산출물만 만듭니다.
+루트 Compose는 개발·테스트 DB 전용이며 프런트엔드와 API는 위 로컬 명령으로 호스트에서 실행합니다. 별도 `deploy/compose.yaml`과 [파일럿 배포 문서](deploy/README.md)는 종료된 단일 EC2 파일럿의 구성과 실행 기록을 담고 있습니다. 로컬 `build`는 프런트엔드 산출물만 만듭니다.
 
 ## 명령어
 

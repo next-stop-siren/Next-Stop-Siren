@@ -1,8 +1,12 @@
 # 단일 EC2 파일럿 운영 파일
 
+파일럿은 2026년 12월 14일(KST)에 종료했다. 마지막 성공 배포는 12월 13일(KST), 커밋 `a437e9e`였다. EC2 인스턴스, 연결 디스크, DuckDNS 등록과 GitHub 배포 환경을 제거했다. 파일럿 이미지 게시 및 배포 워크플로는 비활성화했고 운영 사이트도 종료됐다. 다시 배포하려면 인프라와 배포 환경을 새로 준비하고 릴리스 워크플로를 활성화해야 한다. [12월 13일 배포 기록](https://github.com/next-stop-siren/Next-Stop-Siren/actions/runs/49078690575)
+
+아래는 당시 사용한 운영 구성과 절차, 날짜별 검증 결과를 보존한 기록이다. 절차의 실행 조건, 미확인 항목, 당시 담당과 서비스 주소는 각 기록 시점의 상태다.
+
 ## 현재 운영 인계 (2026-11-25 KST)
 
-현재 담당은 Owner `xifoxy-ru` 한 명이며 운영 환경 실행은 PM-2/Owner가 관리한다. 아래 운영 관찰은 Owner·PM-2의 인계 보고이고, 이번 문서 Worker가 EC2·Google·금고·Discord에 다시 접속해 검증한 결과가 아니다. [#73](https://github.com/next-stop-siren/Next-Stop-Siren/issues/73)·[#74](https://github.com/next-stop-siren/Next-Stop-Siren/issues/74)·[#75](https://github.com/next-stop-siren/Next-Stop-Siren/issues/75)·[#76](https://github.com/next-stop-siren/Next-Stop-Siren/issues/76)은 열려 있으며 남은 운영 확인을 추적한다.
+11월 25일의 운영 인계 기록이다. 당시 Owner `xifoxy-ru`가 실행을 담당했고 PM-2/Owner가 운영을 관리했다. 아래 관측은 당시 인계 보고에서 가져왔다. 당시 열려 있던 [#73](https://github.com/next-stop-siren/Next-Stop-Siren/issues/73)·[#74](https://github.com/next-stop-siren/Next-Stop-Siren/issues/74)·[#75](https://github.com/next-stop-siren/Next-Stop-Siren/issues/75)·[#76](https://github.com/next-stop-siren/Next-Stop-Siren/issues/76)은 이후 각 이슈에 기록된 검증 범위로 닫혔다.
 
 | 증거 | 확인한 범위 | 아직 대신하지 않는 확인 |
 | --- | --- | --- |
@@ -20,6 +24,8 @@
 - 시험 배포에서 저장된 답변은 mock이다. 최신 코드에 Codyssey opt-in이 있어도 현재 서버가 그 코드를 배포·활성화했거나 실제 AI 호출을 확인했다는 증거는 없다.
 
 ### 다음 배포 체크리스트 — 이번 작업에서는 실행하지 않음
+
+11월 25일 시점에 다음 배포를 준비할 때 사용한 체크리스트다.
 
 1. Owner가 대상 source·변경 범위·실행 승인을 확인한다. 최신 main과 현재 이미지 source의 차이, #111–114의 변경과 실제 호출 제외 범위를 검토한다.
 2. 같은 source의 신뢰된 main push CI, public GHCR frontend/backend digest 쌍, publication run/attempt·release manifest를 확인한다. workflow SHA와 release source를 따로 기록한다. 기존 helper/contract/readiness hash와 source별 gates도 재대조하며 자동 우회하지 않는다.
@@ -55,7 +61,7 @@
 
 ## phase 1 준비 기록 (2026-10-29 기준)
 
-아래 기준 SHA·미실행 설명·당시 담당/검증 결과는 준비 Phase의 기록이다. 현재 운영 여부는 위 인계를 따른다.
+아래 기준 SHA·미실행 설명·당시 담당/검증 결과는 준비 Phase의 기록이다. 파일럿 종료 상태는 문서 첫머리에 정리했다.
 
 기준: `7b82fefce1c3953df9d92dd40d6904e0d981ccdf`, Work-Item `B71-OBS-028`.
 이 디렉터리는 이미지·운영 구성과 격리 로컬 검증을 준비한다. AWS 생성, DNS 변경,
